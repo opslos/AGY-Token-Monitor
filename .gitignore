@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+dist/*.app/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

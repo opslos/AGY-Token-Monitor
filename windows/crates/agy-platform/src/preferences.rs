@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use agy_core::AppLanguage;
 use serde::{Deserialize, Serialize};
 
 use crate::error::PlatformResult;
@@ -265,6 +266,8 @@ pub struct AppPreferences {
     pub capsule_enabled: bool,
     pub capsule_position: Option<(f32, f32)>,
     pub launch_at_login: bool,
+    #[serde(default)]
+    pub language: AppLanguage,
 }
 
 impl Default for AppPreferences {
@@ -279,6 +282,7 @@ impl Default for AppPreferences {
             capsule_enabled: true,
             capsule_position: None,
             launch_at_login: false,
+            language: AppLanguage::Auto,
         }
     }
 }

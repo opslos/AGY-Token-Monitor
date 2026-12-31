@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod i18n;
 mod prefs_bridge;
 mod state;
 mod theme;
@@ -11,13 +12,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agy_core::{MenuBarSummary, TimeRange, UsageCoordinator, UsageSnapshot};
+use agy_core::{AppLanguage, MenuBarSummary, TimeRange, UsageCoordinator, UsageSnapshot};
 use agy_platform::{
     AutoStartManager, LogicalRect, LogicalSize, PowerEventListener, PreferencesStore, RgbaIcon,
     SingleInstanceGuard, SystemTrayManager, TrayConfig, TrayEvent, anchor_popover_near_capsule,
     anchor_popover_near_capsule_hwnd, anchor_popover_near_tray, apply_floating_capsule_style,
-    apply_popover_window_style, clamp_capsule_to_visible_monitors, export_csv_with_dialog,
-    focus_window, set_window_position_logical, set_window_rounded_corners,
+    apply_popover_window_style, clamp_capsule_to_visible_monitors, default_tray_tooltip,
+    detect_system_language, export_csv_with_dialog_localized, focus_window,
+    set_window_position_logical, set_window_rounded_corners,
 };
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -28,6 +30,7 @@ use gpui::{
 use gpui_platform::application;
 use raw_window_handle::RawWindowHandle;
 
+use crate::i18n::Strings;
 use crate::prefs_bridge::{apply_prefs_to_state, snapshot_prefs_from_state};
 use crate::state::{AppState, PopoverPage};
 use crate::views::capsule::{CAPSULE_HEIGHT, CapsuleView};
@@ -112,11 +115,30 @@ fn format_brain_display_path(path: &Path) -> String {
     raw
 }
 
+fn parse_cli_lang_override(args: &[String]) -> Option<AppLanguage> {
+    let mut iter = args.iter().skip(1);
+    while let Some(arg) = iter.next() {
+        if let Some(val) = arg.strip_prefix("--lang=") {
+            if let Ok(lang) = val.parse::<AppLanguage>() {
+                return Some(lang);
+            }
+        } else if arg == "--lang" {
+            if let Some(val) = iter.next() {
+                if let Ok(lang) = val.parse::<AppLanguage>() {
+                    return Some(lang);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let open_dashboard_on_start = args.iter().any(|a| a == "--open-dashboard");
     let open_settings_on_start = args.iter().any(|a| a == "--open-settings");
     let allow_multi_instance = args.iter().any(|a| a == "--allow-multi");
+    let cli_lang_override = parse_cli_lang_override(&args);
 
     let single_instance = if allow_multi_instance {
         let name = format!("Local\\AgyTokenMonitorInstance_{}", std::process::id());
@@ -151,6 +173,11 @@ fn main() {
             let autostart = AutoStartManager::new();
             prefs.launch_at_login = autostart.is_enabled().unwrap_or(false);
 
+            let system_language = detect_system_language();
+            let initial_resolved_lang = cli_lang_override
+                .unwrap_or(prefs.language)
+                .resolve(system_language);
+
             let coordinator = Arc::new(UsageCoordinator::new(None, None));
             let brain_display = format_brain_display_path(coordinator.brain_root_path());
 
@@ -159,8 +186,9 @@ fn main() {
             // Start Windows System Tray
             let tray_tx = event_tx.clone();
             let tray_config = TrayConfig {
-                initial_tooltip: "AGY Token 监控".to_string(),
+                initial_tooltip: default_tray_tooltip(initial_resolved_lang).to_string(),
                 capsule_visible: prefs.capsule_enabled,
+                language: initial_resolved_lang,
                 icon: RgbaIcon::generate_default(32),
                 on_event: Some(Box::new(move |ev| {
                     let _ = tray_tx.unbounded_send(AppEvent::Tray(ev));
@@ -193,8 +221,9 @@ fn main() {
             let registry = Rc::new(RefCell::new(WindowRegistry::new()));
 
             let state = cx.new(|_| {
-                let mut s = AppState::new(brain_display);
+                let mut s = AppState::new(brain_display, system_language);
                 apply_prefs_to_state(&prefs, &mut s);
+                s.language_cli_override = cli_lang_override;
                 s
             });
 
@@ -323,19 +352,21 @@ fn wire_state_callbacks(
 
     state.update(cx, |s, _cx| {
         s.on_preferences_changed = Some(Box::new(move |cx| {
-            let (prefs, tooltip, capsule_enabled) = {
+            let (prefs, tooltip, capsule_enabled, resolved_lang) = {
                 let st = st_prefs.read(cx);
                 (
                     snapshot_prefs_from_state(st),
                     st.tray_tooltip(),
                     st.capsule_enabled,
+                    st.resolved_language(),
                 )
             };
             let rt = rt_prefs.borrow();
             let _ = rt.prefs_store.save(&prefs);
             if let Some(tray) = &rt.tray {
+                tray.set_language(resolved_lang);
                 let _ = tray.set_tooltip(&tooltip);
-                let _ = tray.set_capsule_visible(capsule_enabled);
+                tray.set_capsule_visible(capsule_enabled);
             }
         }));
 
@@ -386,8 +417,11 @@ fn wire_state_callbacks(
             let res = rt_login.borrow().autostart.set_enabled(enabled);
             let actual = rt_login.borrow().autostart.is_enabled().unwrap_or(false);
             st_login.update(cx, |st, cx| {
+                let strings = Strings::of(st.resolved_language());
                 st.launch_at_login = actual;
-                st.launch_at_login_note = res.err().map(|e| format!("设置开机自启失败：{e}"));
+                st.launch_at_login_note = res
+                    .err()
+                    .map(|e| strings.error_launch_at_login(&e.to_string()));
                 cx.notify();
             });
             let prefs = snapshot_prefs_from_state(st_login.read(cx));
@@ -411,9 +445,9 @@ fn wire_state_callbacks(
         }));
 
         s.on_export_csv = Some(Box::new(move |cx| {
-            let (range, metric) = {
+            let (range, metric, lang) = {
                 let st = st_export.read(cx);
-                (st.time_range, st.metric_mode)
+                (st.time_range, st.metric_mode, st.resolved_language())
             };
             st_export.update(cx, |st, _cx| {
                 st.is_exporting_dialog_open = true;
@@ -423,17 +457,22 @@ fn wire_state_callbacks(
             let tx = rt.event_tx.clone();
             let default_name = format!("agy_tokens_{}.csv", range.file_slug());
             rt.coordinator
-                .export_csv_async(range, metric, move |csv_content| {
+                .export_csv_async_localized(range, metric, lang, move |csv_content| {
                     std::thread::spawn(move || {
-                        let outcome = export_csv_with_dialog(&csv_content, &default_name, owner_hwnd)
-                            .map(|opt| {
-                                opt.map(|p| {
-                                    p.file_name()
-                                        .map(|n| n.to_string_lossy().to_string())
-                                        .unwrap_or_else(|| default_name.clone())
-                                })
+                        let outcome = export_csv_with_dialog_localized(
+                            &csv_content,
+                            &default_name,
+                            lang,
+                            owner_hwnd,
+                        )
+                        .map(|opt| {
+                            opt.map(|p| {
+                                p.file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| default_name.clone())
                             })
-                            .map_err(|e| e.to_string());
+                        })
+                        .map_err(|e| e.to_string());
                         let _ = tx.unbounded_send(AppEvent::CsvExportDone(outcome));
                     });
                 });
@@ -478,9 +517,10 @@ fn handle_app_event(
         }
         AppEvent::ManualSyncDone(summary) => {
             let (tooltip, range) = state.update(cx, |s, cx| {
+                let msg = Strings::of(s.resolved_language()).toast_refreshed();
                 s.is_syncing = false;
                 s.summary = Some(summary);
-                s.show_toast("已刷新最新用量", cx);
+                s.show_toast(msg, cx);
                 (s.tray_tooltip(), s.time_range)
             });
             if let Some(tray) = &runtime.borrow().tray {
@@ -490,9 +530,10 @@ fn handle_app_event(
         }
         AppEvent::RebuildDone(summary) => {
             let (tooltip, range) = state.update(cx, |s, cx| {
+                let msg = Strings::of(s.resolved_language()).toast_rebuilt();
                 s.is_rebuilding = false;
                 s.summary = Some(summary);
-                s.show_toast("本地索引已重建", cx);
+                s.show_toast(msg, cx);
                 (s.tray_tooltip(), s.time_range)
             });
             if let Some(tray) = &runtime.borrow().tray {
@@ -502,11 +543,12 @@ fn handle_app_event(
         }
         AppEvent::CsvExportDone(outcome) => {
             state.update(cx, |s, cx| {
+                let strings = Strings::of(s.resolved_language());
                 s.is_exporting_dialog_open = false;
                 match outcome {
-                    Ok(Some(filename)) => s.show_toast(format!("已导出至 {filename}"), cx),
+                    Ok(Some(filename)) => s.show_toast(strings.toast_exported(&filename), cx),
                     Ok(None) => {}
-                    Err(err) => s.show_toast(format!("导出失败：{err}"), cx),
+                    Err(err) => s.show_toast(strings.toast_export_failed(&err), cx),
                 }
             });
         }
@@ -787,4 +829,34 @@ fn quit_application(
     rt._power_listener = None;
     drop(rt);
     cx.quit();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_lang_override_parses_both_forms() {
+        let args = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_cli_lang_override(&args(&["agy-win.exe", "--lang", "en"])),
+            Some(AppLanguage::EnUs)
+        );
+        assert_eq!(
+            parse_cli_lang_override(&args(&["agy-win.exe", "--lang=zh"])),
+            Some(AppLanguage::ZhCn)
+        );
+        assert_eq!(
+            parse_cli_lang_override(&args(&["agy-win.exe", "--lang", "zh-CN"])),
+            Some(AppLanguage::ZhCn)
+        );
+        assert_eq!(
+            parse_cli_lang_override(&args(&["agy-win.exe", "--lang=auto"])),
+            Some(AppLanguage::Auto)
+        );
+        assert_eq!(
+            parse_cli_lang_override(&args(&["agy-win.exe", "--open-dashboard"])),
+            None
+        );
+    }
 }

@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "agy-core"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -100,8 +100,9 @@ dependencies = [
 
 [[package]]
 name = "agy-platform"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
+ "agy-core",
  "crossbeam-channel",
  "serde",
  "serde_json",
@@ -111,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "agy-win"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "agy-core",
  "agy-platform",

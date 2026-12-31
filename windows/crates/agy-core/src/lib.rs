@@ -6,8 +6,9 @@ pub mod watcher;
 
 pub use coordinator::UsageCoordinator;
 pub use models::{
-    ChartMode, MenuBarDisplayMode, MenuBarScope, MenuBarSummary, MetricMode, ModelNameMapper,
-    ModelStat, TimeRange, TokenFormatter, TokenTotals, TrendPoint, UnitMode, UsageSnapshot,
+    AppLanguage, ChartMode, MenuBarDisplayMode, MenuBarScope, MenuBarSummary, MetricMode,
+    ModelNameMapper, ModelStat, ResolvedLanguage, TimeRange, TokenFormatter, TokenTotals,
+    TrendPoint, UnitMode, UsageSnapshot,
 };
 pub use scanner::{
     FileScanResult, FileState, HourConvKey, HourModelKey, ScanBatch, TranscriptScanner, UsageDelta,

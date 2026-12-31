@@ -1,6 +1,7 @@
 use agy_core::{
-    MenuBarDisplayMode, MenuBarScope, MenuBarSummary, MetricMode, ModelNameMapper, SQLiteStore,
-    TimeRange, TokenFormatter, TranscriptScanner, UnitMode, UsageCoordinator,
+    AppLanguage, ChartMode, MenuBarDisplayMode, MenuBarScope, MenuBarSummary, MetricMode,
+    ModelNameMapper, ModelStat, ResolvedLanguage, SQLiteStore, TimeRange, TokenFormatter,
+    TranscriptScanner, UnitMode, UsageCoordinator,
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Utc};
 use serde::Deserialize;
@@ -774,5 +775,237 @@ fn coordinator_start_stop_and_watcher_wake_trigger() {
     let csv = coordinator.export_csv(TimeRange::All, MetricMode::WithCache);
     assert!(csv.contains("10250"));
 
+    let csv_en = coordinator.export_csv_localized(
+        TimeRange::All,
+        MetricMode::NetOnly,
+        ResolvedLanguage::EnUs,
+    );
+    assert!(csv_en.starts_with(
+        "Time,Calls,New Input,Cache Read,Output,Net Total,Total (w/ Cache),Active Metric (Net Only)\n"
+    ));
+    assert!(csv_en.contains("1250"));
+
     coordinator.stop();
+}
+
+// MARK: - Bilingual i18n Tests
+
+#[test]
+fn app_language_serde_defaults_and_win32_langid_resolution() {
+    assert_eq!(AppLanguage::default(), AppLanguage::Auto);
+    assert_eq!(serde_json::to_string(&AppLanguage::Auto).unwrap(), "\"auto\"");
+    assert_eq!(serde_json::to_string(&AppLanguage::ZhCn).unwrap(), "\"zh-CN\"");
+    assert_eq!(serde_json::to_string(&AppLanguage::EnUs).unwrap(), "\"en-US\"");
+
+    assert_eq!(
+        serde_json::from_str::<AppLanguage>("\"auto\"").unwrap(),
+        AppLanguage::Auto
+    );
+    assert_eq!(
+        serde_json::from_str::<AppLanguage>("\"zh-CN\"").unwrap(),
+        AppLanguage::ZhCn
+    );
+    assert_eq!(
+        serde_json::from_str::<AppLanguage>("\"en-US\"").unwrap(),
+        AppLanguage::EnUs
+    );
+
+    // Backwards-compatible default when field is missing in JSON
+    #[derive(Deserialize)]
+    struct DummyPrefs {
+        #[serde(default)]
+        language: AppLanguage,
+    }
+    let parsed: DummyPrefs = serde_json::from_str("{}").unwrap();
+    assert_eq!(parsed.language, AppLanguage::Auto);
+
+    // FromStr CLI & label parsing
+    assert_eq!("en".parse::<AppLanguage>().unwrap(), AppLanguage::EnUs);
+    assert_eq!("en-US".parse::<AppLanguage>().unwrap(), AppLanguage::EnUs);
+    assert_eq!("zh".parse::<AppLanguage>().unwrap(), AppLanguage::ZhCn);
+    assert_eq!("zh-CN".parse::<AppLanguage>().unwrap(), AppLanguage::ZhCn);
+    assert_eq!("auto".parse::<AppLanguage>().unwrap(), AppLanguage::Auto);
+
+    // Win32 LANGID primary language check (0x04 = LANG_CHINESE)
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0804), ResolvedLanguage::ZhCn); // zh-CN
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0404), ResolvedLanguage::ZhCn); // zh-TW
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0C04), ResolvedLanguage::ZhCn); // zh-HK
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x1004), ResolvedLanguage::ZhCn); // zh-SG
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0004), ResolvedLanguage::ZhCn); // zh
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0409), ResolvedLanguage::EnUs); // en-US
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0809), ResolvedLanguage::EnUs); // en-GB
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0411), ResolvedLanguage::EnUs); // ja-JP
+    assert_eq!(ResolvedLanguage::from_win32_lang_id(0x0000), ResolvedLanguage::EnUs);
+
+    // Resolution with Auto vs explicit overrides
+    assert_eq!(AppLanguage::Auto.resolve(ResolvedLanguage::ZhCn), ResolvedLanguage::ZhCn);
+    assert_eq!(AppLanguage::Auto.resolve(ResolvedLanguage::EnUs), ResolvedLanguage::EnUs);
+    assert_eq!(AppLanguage::ZhCn.resolve(ResolvedLanguage::EnUs), ResolvedLanguage::ZhCn);
+    assert_eq!(AppLanguage::EnUs.resolve(ResolvedLanguage::ZhCn), ResolvedLanguage::EnUs);
+
+    // Labels for Language selector
+    assert_eq!(AppLanguage::Auto.label_for(ResolvedLanguage::ZhCn), "跟随系统");
+    assert_eq!(AppLanguage::Auto.label_for(ResolvedLanguage::EnUs), "Auto");
+    assert_eq!(AppLanguage::ZhCn.label_for(ResolvedLanguage::EnUs), "中文");
+    assert_eq!(AppLanguage::EnUs.label_for(ResolvedLanguage::ZhCn), "English");
+}
+
+#[test]
+fn bilingual_enum_labels_and_token_formatting() {
+    // TimeRange
+    assert_eq!(TimeRange::Today.label_for(ResolvedLanguage::ZhCn), "今日");
+    assert_eq!(TimeRange::Today.label_for(ResolvedLanguage::EnUs), "Today");
+    assert_eq!(TimeRange::Days7.label_for(ResolvedLanguage::EnUs), "7D");
+    assert_eq!(TimeRange::Days30.label_for(ResolvedLanguage::EnUs), "30D");
+    assert_eq!(TimeRange::All.label_for(ResolvedLanguage::EnUs), "All");
+    assert_eq!(TimeRange::from_label("Today"), Some(TimeRange::Today));
+    assert_eq!(TimeRange::from_label("7D"), Some(TimeRange::Days7));
+
+    // MetricMode
+    assert_eq!(MetricMode::WithCache.label_for(ResolvedLanguage::EnUs), "With Cache");
+    assert_eq!(MetricMode::NetOnly.label_for(ResolvedLanguage::EnUs), "Net Only");
+    assert_eq!(MetricMode::NetOnly.short_label_for(ResolvedLanguage::EnUs), "Net");
+    assert_eq!(MetricMode::NetOnly.short_label_for(ResolvedLanguage::ZhCn), "净消耗");
+
+    // UnitMode
+    assert_eq!(UnitMode::Auto.label_for(ResolvedLanguage::EnUs), "Auto");
+    assert_eq!(UnitMode::Yi.label_for(ResolvedLanguage::EnUs), "B");
+    assert_eq!(UnitMode::Yi.label_for(ResolvedLanguage::ZhCn), "亿");
+    assert_eq!(UnitMode::Million.label_for(ResolvedLanguage::EnUs), "M");
+    assert_eq!(UnitMode::Exact.label_for(ResolvedLanguage::EnUs), "Exact");
+
+    // MenuBarDisplayMode
+    assert_eq!(MenuBarDisplayMode::Minimal.short_label_for(ResolvedLanguage::EnUs), "Minimal");
+    assert_eq!(MenuBarDisplayMode::Net.short_label_for(ResolvedLanguage::EnUs), "Net");
+    assert_eq!(MenuBarDisplayMode::Dual.short_label_for(ResolvedLanguage::EnUs), "Dual");
+
+    // MenuBarScope
+    assert_eq!(
+        MenuBarScope::TodayWithCache.label_for(ResolvedLanguage::EnUs),
+        "Today (w/ Cache)"
+    );
+    assert_eq!(MenuBarScope::TodayNet.label_for(ResolvedLanguage::EnUs), "Today Net");
+    assert_eq!(
+        MenuBarScope::Days7WithCache.label_for(ResolvedLanguage::EnUs),
+        "Last 7D (w/ Cache)"
+    );
+
+    // ChartMode
+    assert_eq!(ChartMode::Total.label_for(ResolvedLanguage::EnUs), "Total");
+    assert_eq!(ChartMode::Breakdown.label_for(ResolvedLanguage::EnUs), "Breakdown");
+
+    // TokenFormatter EnUs vs ZhCn
+    assert_eq!(
+        TokenFormatter::format_localized(1_500_000_000, UnitMode::Auto, false, ResolvedLanguage::EnUs),
+        "1.50B"
+    );
+    assert_eq!(
+        TokenFormatter::format_localized(342_000_000, UnitMode::Auto, false, ResolvedLanguage::EnUs),
+        "342.0M"
+    );
+    assert_eq!(
+        TokenFormatter::format_localized(342_000_000, UnitMode::Auto, false, ResolvedLanguage::ZhCn),
+        "3.42亿"
+    );
+    assert_eq!(
+        TokenFormatter::format_localized(342_000_000, UnitMode::Yi, false, ResolvedLanguage::EnUs),
+        "0.34B"
+    );
+    assert_eq!(
+        TokenFormatter::format_localized(342_000_000, UnitMode::Yi, false, ResolvedLanguage::ZhCn),
+        "3.42亿"
+    );
+    assert_eq!(
+        TokenFormatter::format_localized(12_340, UnitMode::Auto, true, ResolvedLanguage::EnUs),
+        "12K"
+    );
+
+    // MenuBarSummary localized capsule display text
+    let summary = MenuBarSummary {
+        today_with_cache: 34_200_000,
+        today_net: 3_300_000,
+        today_input: 3_000_000,
+        today_output: 400_000,
+        ..MenuBarSummary::EMPTY
+    };
+    assert_eq!(
+        summary.format_display_text_localized(
+            MenuBarScope::TodayWithCache,
+            MenuBarDisplayMode::Minimal,
+            UnitMode::Auto,
+            ResolvedLanguage::EnUs
+        ),
+        "34.20M"
+    );
+    assert_eq!(
+        summary.format_display_text_localized(
+            MenuBarScope::TodayWithCache,
+            MenuBarDisplayMode::Net,
+            UnitMode::Auto,
+            ResolvedLanguage::EnUs
+        ),
+        "Net 3.30M"
+    );
+    assert_eq!(
+        summary.format_display_text_localized(
+            MenuBarScope::TodayWithCache,
+            MenuBarDisplayMode::Dual,
+            UnitMode::Auto,
+            ResolvedLanguage::EnUs
+        ),
+        "In 3.00M·Out 400K"
+    );
+
+    // ModelNameMapper & ModelStat localized display name
+    assert_eq!(
+        ModelNameMapper::display_name_for("unknown", ResolvedLanguage::ZhCn),
+        "未标记模型"
+    );
+    assert_eq!(
+        ModelNameMapper::display_name_for("unknown", ResolvedLanguage::EnUs),
+        "Unlabeled Model"
+    );
+    assert_eq!(
+        ModelNameMapper::display_name_for("", ResolvedLanguage::EnUs),
+        "Unlabeled Model"
+    );
+    let stat = ModelStat::new("unknown", "未标记模型", 1, 10, 0, 5);
+    assert_eq!(stat.localized_display_name(ResolvedLanguage::EnUs), "Unlabeled Model");
+    assert_eq!(stat.localized_display_name(ResolvedLanguage::ZhCn), "未标记模型");
+}
+
+#[test]
+fn csv_headers_localized_zh_and_en() {
+    let ws = TempWorkspace::new("csv-i18n");
+    let now = local_date(2026, 12, 29, 10, 30, 0);
+    let store = SQLiteStore::open(&ws.db_path).unwrap();
+
+    let csv_zh = store.export_csv_at_localized(
+        TimeRange::Today,
+        MetricMode::WithCache,
+        now,
+        ResolvedLanguage::ZhCn,
+    );
+    assert!(csv_zh.starts_with(
+        "时间,调用次数,新增输入,缓存读取,模型输出,净消耗,含缓存总计,当前口径(含缓存)\n"
+    ));
+
+    let csv_en = store.export_csv_at_localized(
+        TimeRange::Today,
+        MetricMode::WithCache,
+        now,
+        ResolvedLanguage::EnUs,
+    );
+    assert!(csv_en.starts_with(
+        "Time,Calls,New Input,Cache Read,Output,Net Total,Total (w/ Cache),Active Metric (With Cache)\n"
+    ));
+
+    let csv_en_bom = store.export_csv_with_bom_at_localized(
+        TimeRange::Today,
+        MetricMode::NetOnly,
+        now,
+        ResolvedLanguage::EnUs,
+    );
+    assert!(csv_en_bom.starts_with('\u{FEFF}'));
+    assert!(csv_en_bom.contains("Active Metric (Net Only)"));
 }

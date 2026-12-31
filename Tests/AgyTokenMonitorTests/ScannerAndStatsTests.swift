@@ -454,4 +454,97 @@ struct ScannerAndStatsTests {
         #expect(TokenFormatter.formatBytes(1_536 * 1024) == "1.50 MB")
         #expect(TokenFormatter.formatPercent(0.912) == "91.2%")
     }
+
+    // MARK: - (f) Bilingual i18n Resolution, Formatting, Model Labels & CSV Export
+
+    @Test("AppLanguage resolution for system, zh-CN, and en-US")
+    func appLanguageResolution() {
+        #expect(AppLanguage.zhHans.resolved(preferredLanguages: ["en-US"]) == .zhHans)
+        #expect(AppLanguage.en.resolved(preferredLanguages: ["zh-Hans-CN"]) == .en)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-Hans-CN", "en-US"]) == .zhHans)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-Hant-TW"]) == .zhHans)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["en-US", "zh-Hans-CN"]) == .en)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["ja-JP"]) == .en)
+        #expect(AppLanguage.system.resolved(preferredLanguages: []) == .en)
+
+        #expect(AppLanguage.system.rawValue == "auto")
+        #expect(AppLanguage.zhHans.rawValue == "zh-CN")
+        #expect(AppLanguage.en.rawValue == "en-US")
+    }
+
+    @Test("Bilingual TokenFormatter and ModelNameMapper for Chinese and English")
+    func bilingualTokenFormatterAndModelMapper() {
+        // UnitMode.yi (亿 in zhHans, B in en)
+        #expect(TokenFormatter.format(342_000_000, unit: .yi, language: .zhHans) == "3.42亿")
+        #expect(TokenFormatter.format(1_500_000_000, unit: .yi, language: .en) == "1.50B")
+        #expect(TokenFormatter.format(342_000_000, unit: .yi, language: .en) == "0.34B")
+
+        // UnitMode.auto
+        #expect(TokenFormatter.format(250_000_000, unit: .auto, language: .zhHans) == "2.50亿")
+        #expect(TokenFormatter.format(250_000_000, unit: .auto, language: .en) == "250.0M")
+        #expect(TokenFormatter.format(1_250_000_000, unit: .auto, language: .en) == "1.25B")
+        #expect(TokenFormatter.format(12_500_000, unit: .auto, language: .en) == "12.50M")
+        #expect(TokenFormatter.format(4_200, unit: .auto, compact: false, language: .en) == "4.2K")
+        #expect(TokenFormatter.format(4_200, unit: .auto, compact: true, language: .en) == "4K")
+        #expect(TokenFormatter.format(512, unit: .auto, language: .en) == "512")
+
+        // UnitMode.million & UnitMode.exact
+        #expect(TokenFormatter.format(34_500_000, unit: .million, language: .en) == "34.50M")
+        #expect(TokenFormatter.format(1_234_567, unit: .exact, language: .en) == "1,234,567")
+
+        // ModelNameMapper & ModelStat localized display name
+        #expect(ModelNameMapper.displayName(for: "unknown", language: .zhHans) == "未标记模型")
+        #expect(ModelNameMapper.displayName(for: "unknown", language: .en) == "Unlabeled Model")
+        #expect(ModelNameMapper.displayName(for: "   ", language: .en) == "Unlabeled Model")
+        #expect(ModelNameMapper.displayName(for: "gemini-4-neon-high", language: .en) == "Gemini 4 Neon (High)")
+
+        let unlabeledStat = ModelStat(id: "unknown", displayName: ModelNameMapper.displayName(for: "unknown", language: .zhHans))
+        #expect(unlabeledStat.localizedDisplayName(in: .zhHans) == "未标记模型")
+        #expect(unlabeledStat.localizedDisplayName(in: .en) == "Unlabeled Model")
+
+        // Enum UI labels
+        #expect(UnitMode.auto.uiLabel(in: .en) == "Auto")
+        #expect(UnitMode.yi.uiLabel(in: .en) == "B")
+        #expect(UnitMode.million.uiLabel(in: .en) == "M")
+        #expect(UnitMode.exact.uiLabel(in: .en) == "Exact")
+        #expect(UnitMode.yi.uiLabel(in: .zhHans) == "亿")
+        #expect(AppLanguage.system.uiLabel(in: .zhHans) == "跟随系统")
+        #expect(AppLanguage.system.uiLabel(in: .en) == "Auto")
+    }
+
+    @Test("Bilingual CSV export headers and snapshot model localization")
+    func bilingualCSVExportHeaders() async throws {
+        let ws = try TempWorkspace()
+        defer { ws.cleanup() }
+
+        let baseDate = localDate(year: 2026, month: 12, day: 29, hour: 10, minute: 0)
+        let transcriptURL = try ws.makeTranscriptURL(conversationID: "conv-csv-i18n")
+        let line = makeTokenLine(
+            stepIndex: 1,
+            createdAt: baseDate,
+            model: "unknown",
+            input: 1_000,
+            cacheRead: 4_000,
+            output: 250
+        )
+        try Data(line.utf8).write(to: transcriptURL)
+
+        let coordinator = UsageCoordinator(brainRoot: ws.brainRoot.path, dbPath: ws.dbPath)
+        _ = await syncCoordinator(coordinator)
+
+        let store = SQLiteStore(dbPath: ws.dbPath)
+        let enSnap = store.fetchSnapshot(range: .today, language: .en, now: baseDate.addingTimeInterval(600))
+        #expect(enSnap.models.first?.displayName == "Unlabeled Model")
+
+        let zhSnap = store.fetchSnapshot(range: .today, language: .zhHans, now: baseDate.addingTimeInterval(600))
+        #expect(zhSnap.models.first?.displayName == "未标记模型")
+
+        let zhCSV = store.exportCSV(range: .today, metricMode: .withCache, language: .zhHans, now: baseDate.addingTimeInterval(600))
+        let zhHeader = zhCSV.split(separator: "\n", maxSplits: 1).first.map(String.init)
+        #expect(zhHeader == "时间,调用次数,新增输入,缓存读取,模型输出,净消耗,含缓存总计,当前口径(含缓存)")
+
+        let enCSV = store.exportCSV(range: .today, metricMode: .netOnly, language: .en, now: baseDate.addingTimeInterval(600))
+        let enHeader = enCSV.split(separator: "\n", maxSplits: 1).first.map(String.init)
+        #expect(enHeader == "Time,Calls,New Input,Cache Read,Output,Net Total,Total (w/ Cache),Active Metric(Net Only)")
+    }
 }

@@ -7,73 +7,249 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.1.0)'
+        description: 'Release tag name (e.g. v1.2.0)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.2.0'
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify release archives exist
+      - name: Derive release version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          ls -lh dist/*.zip
-          test -f dist/AgyTokenMonitor-1.0.0-macOS-arm64.zip
-          test -f dist/AgyTokenMonitor-1.0.0-windows-x64.zip
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "TAG=${TAG}" >> "${GITHUB_ENV}"
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "Resolved macOS release tag=${TAG}, version=${VERSION}"
 
-      - name: Publish GitHub Release (macOS + Windows)
+      - name: Run Swift unit tests
+        run: swift test
+
+      - name: Build macOS app bundle
+        run: |
+          chmod +x scripts/build_app.sh
+          ./scripts/build_app.sh
+
+      - name: Package macOS release zip
+        run: |
+          mkdir -p release-artifacts
+          ZIP_NAME="AgyTokenMonitor-${VERSION}-macOS-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist/AgyTokenMonitor.app "release-artifacts/${ZIP_NAME}"
+          ls -lh "release-artifacts/${ZIP_NAME}"
+
+      - name: Upload macOS release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-archive
+          path: release-artifacts/AgyTokenMonitor-*-macOS-arm64.zip
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Derive release version
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $tag = $env:INPUT_TAG
+          } else {
+            $tag = $env:REF_NAME
+          }
+          $version = $tag -replace '^v', ''
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Resolved Windows release tag=$tag, version=$version"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --manifest-path windows/Cargo.toml
+
+      - name: Build and package Windows portable archive
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File windows/scripts/build_windows.ps1 -SkipTests
+          if ($LASTEXITCODE -ne 0) {
+            throw "build_windows.ps1 failed with exit code $LASTEXITCODE"
+          }
+
+          $releaseBin = "windows/target/release/agy-win.exe"
+          if (-not (Test-Path $releaseBin)) {
+            throw "Release binary not found at $releaseBin"
+          }
+
+          $stageDir = "release-stage-windows"
+          $artifactsDir = "release-artifacts"
+          $zipName = "AgyTokenMonitor-$($env:VERSION)-windows-x64.zip"
+          $zipPath = Join-Path $artifactsDir $zipName
+
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stageDir
+          New-Item -ItemType Directory -Force -Path $stageDir, $artifactsDir | Out-Null
+          Copy-Item $releaseBin (Join-Path $stageDir "AgyTokenMonitor.exe")
+          if (Test-Path "LICENSE") {
+            Copy-Item "LICENSE" (Join-Path $stageDir "LICENSE")
+          }
+
+          if (Test-Path $zipPath) {
+            Remove-Item -Force $zipPath
+          }
+          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Upload Windows release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-archive
+          path: release-artifacts/AgyTokenMonitor-*-windows-x64.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Derive release version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "TAG=${TAG}" >> "${GITHUB_ENV}"
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "Publishing release tag=${TAG}, version=${VERSION}"
+
+      - name: Download macOS release archive
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release-archive
+          path: release-artifacts
+
+      - name: Download Windows release archive
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release-archive
+          path: release-artifacts
+
+      - name: Verify both release archives exist
+        run: |
+          ls -lh release-artifacts/
+          MACOS_ZIP="release-artifacts/AgyTokenMonitor-${VERSION}-macOS-arm64.zip"
+          WIN_ZIP="release-artifacts/AgyTokenMonitor-${VERSION}-windows-x64.zip"
+          test -f "${MACOS_ZIP}"
+          test -f "${WIN_ZIP}"
+
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          fi
+          MACOS_ZIP="release-artifacts/AgyTokenMonitor-${VERSION}-macOS-arm64.zip"
+          WIN_ZIP="release-artifacts/AgyTokenMonitor-${VERSION}-windows-x64.zip"
 
           python3 - <<'PY'
+          import os
           import textwrap
-          notes = textwrap.dedent("""\
-          ## AGY Token Monitor — macOS & Windows 双平台发布
 
-          本次发布正式新增 **Windows (x64) 原生 Rust + GPUI 客户端**，与原有 **macOS (Apple Silicon) 原生 Swift 客户端** 同步提供下载。
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          macos_asset = f"AgyTokenMonitor-{version}-macOS-arm64.zip"
+          win_asset = f"AgyTokenMonitor-{version}-windows-x64.zip"
 
-          ### 下载包说明
-          - **macOS (Apple Silicon, macOS 14+)**: `AgyTokenMonitor-1.0.0-macOS-arm64.zip`
-            - 原生 SwiftUI + AppKit + Swift Charts 状态栏应用（零第三方依赖、~15 MB 后台待机内存）
-            - 解压后将 `AgyTokenMonitor.app` 拖入 `/Applications`（首次运行若触发未公证提示，右键点击「打开」即可）
-          - **Windows (x64, Windows 10/11)**: `AgyTokenMonitor-1.0.0-windows-x64.zip`
-            - 原生 Rust + GPUI (D3D11) + Win32 客户端
-            - **方案 B 增强体验**：系统托盘图标（右键菜单 + 动态 Tooltip）+ 可选置顶桌面悬浮小胶囊（极简 / 净消耗 / 双指标，不进任务栏、不抢焦点、可拖动记忆位置）+ 420×570 统计面板
-            - 解压后直接双击 `AgyTokenMonitor.exe` 即可运行（首次运行若出现 SmartScreen 提示，点击「更多信息」→「仍要运行」）
+          notes = textwrap.dedent(f"""\
+          ## AGY Token Monitor {tag} — Bilingual Dual-Platform Release (macOS + Windows)
 
-          ### 核心特性（双端口径一致）
-          - 64KB 流式增量解析 `transcript.jsonl` + 字节级预过滤 + 小时级 SQLite WAL 预聚合缓存（512 KB 页缓存上限）
-          - 双口径统计（全口径含缓存 / 净消耗）与自动缓存命中率计算
-          - 今日（严格截止当前小时，零未来时段）/ 7天 / 30天 / 全部趋势曲线，支持总计面积图与三线分项对比
-          - 按模型维度统计消耗占比、支持开机自启、一键重建索引与 UTF-8 BOM CSV 报表导出
+          ### English
+
+          #### What's New
+          - **Full Chinese / English Bilingual UI**: Automatically follows your OS display language (`Auto`) and supports instant live switching in **Settings** (`Auto` / `中文` / `English`) across the menu bar, system tray & context menu, floating mini capsule, dashboard, trend charts, model breakdown, settings, toasts, and CSV export headers.
+          - **Locale-Aware Units**: Natural `Auto / B / M / Exact` formatting in English (`342.0M`, `Net 33.0M`, `In 30.0M·Out 4.0M`) and `自动 / 亿 / M / 精确值` in Chinese (`3.42亿`, `净 0.33亿`, `入0.30亿·出0.04亿`).
+          - **Bilingual Documentation**: Added full English documentation (`README_EN.md`) alongside Simplified Chinese (`README.md`).
+          - **Automated Dual-Platform CI Builds**: Both macOS (`arm64`) and Windows (`x64`) release archives are tested and packaged directly via GitHub Actions.
+
+          #### Downloads & Installation
+          - **macOS (Apple Silicon `arm64`, macOS 14+)**: `{macos_asset}`
+            - Native SwiftUI + AppKit + Swift Charts menu bar app (zero third-party dependencies, ~15 MB idle RAM).
+            - Unzip and drag `AgyTokenMonitor.app` to `/Applications`. On first launch, right-click and choose **Open** if macOS prompts for an unnotarized app.
+          - **Windows (`x64`, Windows 10/11)**: `{win_asset}`
+            - Native Rust + GPUI (D3D11) + Win32 client featuring System Tray + optional always-on-top Floating Mini Capsule + 420×570 Dashboard.
+            - Unzip and double-click `AgyTokenMonitor.exe` (portable, no installer). If SmartScreen prompts on first launch, click **More info** → **Run anyway**.
+
+          ---
+
+          ### 简体中文
+
+          #### 更新亮点
+          - **完整中英双语界面**：默认自动跟随系统语言（`跟随系统` / `Auto`），并支持在**偏好设置**中一键即时切换（`跟随系统` / `中文` / `English`），无需重启即可同步刷新菜单栏、系统托盘与右键菜单、桌面悬浮小胶囊、主统计面板、趋势曲线、模型分布、设置页、提示消息与 CSV 导出表头。
+          - **本地化数值单位**：中文支持 `自动 / 亿 / M / 精确值`（`3.42亿`、`净 0.33亿`、`入0.30亿·出0.04亿`），英文自动采用 `Auto / B / M / Exact`（`342.0M`、`Net 33.0M`、`In 30.0M·Out 4.0M`）。
+          - **双语文档**：新增完整英文文档（`README_EN.md`），并与简体中文（`README.md`）顶部一键互切。
+          - **全自动双平台 CI 构建发布**：macOS（`arm64`）与 Windows（`x64`）安装包均由 GitHub Actions 自动运行单元测试并原生打包产出。
+
+          #### 下载与安装说明
+          - **macOS（Apple Silicon `arm64`，macOS 14+）**：`{macos_asset}`
+            - 原生 SwiftUI + AppKit + Swift Charts 状态栏应用（零第三方依赖、~15 MB 后台待机内存）。
+            - 解压后将 `AgyTokenMonitor.app` 拖入 `/Applications`，首次运行若触发未公证提示，右键点击「打开」即可。
+          - **Windows（`x64`，Windows 10/11）**：`{win_asset}`
+            - 原生 Rust + GPUI (D3D11) + Win32 客户端，提供「系统托盘 + 可选置顶桌面悬浮小胶囊 + 420×570 主面板」增强体验。
+            - 解压后直接双击 `AgyTokenMonitor.exe` 即可运行（免安装便携版）；首次运行若弹出 SmartScreen 提示，点击「更多信息」→「仍要运行」。
           """)
+
           with open("/tmp/release-notes.md", "w", encoding="utf-8") as f:
               f.write(notes)
           PY
 
-          if gh release view "${TAG}" >/dev/null 2>&1; then
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
-              dist/AgyTokenMonitor-1.0.0-macOS-arm64.zip \
-              dist/AgyTokenMonitor-1.0.0-windows-x64.zip \
+              "${MACOS_ZIP}" \
+              "${WIN_ZIP}" \
+              --repo "${GITHUB_REPOSITORY}" \
               --clobber
             gh release edit "${TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "AGY Token Monitor ${TAG} (macOS + Windows)" \
               --notes-file /tmp/release-notes.md
           else
             gh release create "${TAG}" \
-              dist/AgyTokenMonitor-1.0.0-macOS-arm64.zip \
-              dist/AgyTokenMonitor-1.0.0-windows-x64.zip \
+              "${MACOS_ZIP}" \
+              "${WIN_ZIP}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
               --title "AGY Token Monitor ${TAG} (macOS + Windows)" \
               --notes-file /tmp/release-notes.md
           fi

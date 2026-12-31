@@ -1,10 +1,28 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use agy_core::ResolvedLanguage;
+
 use crate::error::PlatformResult;
 
 /// UTF-8 Byte Order Mark (`\u{FEFF}`) so Excel / WPS / Numbers display Chinese CSV headers cleanly.
 pub const UTF8_BOM: &str = "\u{FEFF}";
+
+/// Returns the localized default title for the native CSV Save File dialog.
+pub fn default_save_dialog_title(lang: ResolvedLanguage) -> &'static str {
+    match lang {
+        ResolvedLanguage::ZhCn => "导出 Token 统计报表",
+        ResolvedLanguage::EnUs => "Export Token Usage CSV",
+    }
+}
+
+/// Returns localized `(csv_filter_label, all_files_filter_label)` for the native Save File dialog.
+pub fn csv_filter_labels(lang: ResolvedLanguage) -> (&'static str, &'static str) {
+    match lang {
+        ResolvedLanguage::ZhCn => ("CSV 报表 (*.csv)", "所有文件 (*.*)"),
+        ResolvedLanguage::EnUs => ("CSV Report (*.csv)", "All Files (*.*)"),
+    }
+}
 
 /// Writes `csv_content` to `path` encoded as UTF-8 with BOM (`\u{FEFF}`).
 ///
@@ -33,9 +51,21 @@ pub fn show_save_csv_dialog(
     title: Option<&str>,
     owner_hwnd: Option<isize>,
 ) -> PlatformResult<Option<PathBuf>> {
+    show_save_csv_dialog_localized(default_filename, title, ResolvedLanguage::ZhCn, owner_hwnd)
+}
+
+/// Shows the localized native Windows `IFileSaveDialog` configured for `.csv` files.
+pub fn show_save_csv_dialog_localized(
+    default_filename: &str,
+    title: Option<&str>,
+    lang: ResolvedLanguage,
+    owner_hwnd: Option<isize>,
+) -> PlatformResult<Option<PathBuf>> {
     #[cfg(windows)]
     {
-        let title_str = title.unwrap_or("导出 Token 统计报表").to_string();
+        let title_str = title
+            .unwrap_or_else(|| default_save_dialog_title(lang))
+            .to_string();
         let filename_str = default_filename.to_string();
 
         // Check whether current thread can initialize STA COM; if already MTA, run on a helper
@@ -51,7 +81,9 @@ pub fn show_save_csv_dialog(
         if init_hr == windows::Win32::Foundation::RPC_E_CHANGED_MODE {
             let handle = std::thread::Builder::new()
                 .name("agy-save-dialog".to_string())
-                .spawn(move || run_save_dialog_sta(&filename_str, &title_str, owner_hwnd, true))
+                .spawn(move || {
+                    run_save_dialog_sta(&filename_str, &title_str, lang, owner_hwnd, true)
+                })
                 .map_err(crate::error::PlatformError::Io)?;
             handle
                 .join()
@@ -59,13 +91,13 @@ pub fn show_save_csv_dialog(
         } else {
             let need_uninit = init_hr.is_ok();
             let _com_guard = ComGuard(need_uninit);
-            run_save_dialog_sta(&filename_str, &title_str, owner_hwnd, false)
+            run_save_dialog_sta(&filename_str, &title_str, lang, owner_hwnd, false)
         }
     }
 
     #[cfg(not(windows))]
     {
-        let _ = (default_filename, title, owner_hwnd);
+        let _ = (default_filename, title, lang, owner_hwnd);
         Ok(None)
     }
 }
@@ -77,7 +109,23 @@ pub fn export_csv_with_dialog(
     default_filename: &str,
     owner_hwnd: Option<isize>,
 ) -> PlatformResult<Option<PathBuf>> {
-    let Some(path) = show_save_csv_dialog(default_filename, None, owner_hwnd)? else {
+    export_csv_with_dialog_localized(
+        csv_content,
+        default_filename,
+        ResolvedLanguage::ZhCn,
+        owner_hwnd,
+    )
+}
+
+/// Shows the localized native Windows Save CSV dialog and writes `csv_content` as UTF-8 with BOM.
+pub fn export_csv_with_dialog_localized(
+    csv_content: &str,
+    default_filename: &str,
+    lang: ResolvedLanguage,
+    owner_hwnd: Option<isize>,
+) -> PlatformResult<Option<PathBuf>> {
+    let Some(path) = show_save_csv_dialog_localized(default_filename, None, lang, owner_hwnd)?
+    else {
         return Ok(None);
     };
     write_csv_with_bom(&path, csv_content)?;
@@ -102,6 +150,7 @@ impl Drop for ComGuard {
 fn run_save_dialog_sta(
     default_filename: &str,
     title: &str,
+    lang: ResolvedLanguage,
     owner_hwnd: Option<isize>,
     init_com: bool,
 ) -> PlatformResult<Option<PathBuf>> {
@@ -131,12 +180,13 @@ fn run_save_dialog_sta(
         unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL) }
             .map_err(|e| PlatformError::from_windows_err("CoCreateInstance(FileSaveDialog)", e))?;
 
+    let (csv_filter_label, all_files_label) = csv_filter_labels(lang);
     let title_w = to_wide_null(title);
     let filename_w = to_wide_null(default_filename);
     let ext_w = to_wide_null("csv");
-    let filter_name_w = to_wide_null("CSV 报表 (*.csv)");
+    let filter_name_w = to_wide_null(csv_filter_label);
     let filter_spec_w = to_wide_null("*.csv");
-    let all_name_w = to_wide_null("所有文件 (*.*)");
+    let all_name_w = to_wide_null(all_files_label);
     let all_spec_w = to_wide_null("*.*");
 
     let filters = [

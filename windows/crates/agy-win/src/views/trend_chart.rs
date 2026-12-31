@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use agy_core::{
-    ChartMode, MetricMode, TimeRange, TokenFormatter, TrendPoint, UnitMode, UsageSnapshot,
+    ChartMode, MetricMode, ResolvedLanguage, TokenFormatter, TrendPoint, UnitMode, UsageSnapshot,
 };
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Entity, FontWeight, Hsla, InteractiveElement,
@@ -11,6 +11,7 @@ use gpui::{
     linear_gradient, point, prelude::FluentBuilder, px, white,
 };
 
+use crate::i18n::Strings;
 use crate::state::AppState;
 use crate::theme::Theme;
 
@@ -21,23 +22,21 @@ const PLOT_TOP_PAD: f32 = 7.0;
 const PLOT_RIGHT_PAD: f32 = 10.0;
 const PLOT_BOTTOM_PAD: f32 = 3.0;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_trend_chart<V: 'static>(
     snapshot: &UsageSnapshot,
     metric_mode: MetricMode,
     unit_mode: UnitMode,
     chart_mode: ChartMode,
     hovered_index: Option<usize>,
+    lang: ResolvedLanguage,
     state: &Entity<AppState>,
     plot_bounds_slot: Rc<Cell<Bounds<Pixels>>>,
     theme: &Theme,
     _cx: &mut Context<V>,
 ) -> AnyElement {
-    let title = match snapshot.range {
-        TimeRange::Today => format!("今日按小时趋势 ({})", snapshot.today_end_hour_label),
-        TimeRange::Days7 => "近 7 天消耗趋势".to_string(),
-        TimeRange::Days30 => "近 30 天消耗趋势".to_string(),
-        TimeRange::All => "全部历史消耗趋势".to_string(),
-    };
+    let strings = Strings::of(lang);
+    let title = strings.trend_title(snapshot.range, &snapshot.today_end_hour_label);
 
     let state_for_toggle = state.clone();
     let theme_copy = *theme;
@@ -107,7 +106,7 @@ pub fn render_trend_chart<V: 'static>(
                             .on_click(move |_, _, cx| {
                                 st.update(cx, |s, cx| s.set_chart_mode(mode, cx));
                             })
-                            .child(mode.label())
+                            .child(mode.label_for(lang))
                     })),
             ),
     );
@@ -120,9 +119,9 @@ pub fn render_trend_chart<V: 'static>(
                 .flex_row()
                 .items_center()
                 .gap(px(12.0))
-                .child(legend_item(theme.cache_color, "缓存读取", theme))
-                .child(legend_item(theme.input_color, "新增输入", theme))
-                .child(legend_item(theme.output_color, "输出", theme)),
+                .child(legend_item(theme.cache_color, strings.chart_legend_cache(), theme))
+                .child(legend_item(theme.input_color, strings.chart_legend_input(), theme))
+                .child(legend_item(theme.output_color, strings.chart_legend_output(), theme)),
         );
     }
 
@@ -136,7 +135,7 @@ pub fn render_trend_chart<V: 'static>(
                 .h(px(CHART_HEIGHT))
                 .text_size(px(11.5))
                 .text_color(theme.text_secondary)
-                .child("暂无趋势数据"),
+                .child(strings.chart_empty()),
         );
         return card.into_any_element();
     }
@@ -224,8 +223,12 @@ pub fn render_trend_chart<V: 'static>(
                         .justify_between()
                         .items_end()
                         .children(y_ticks.into_iter().map(|val| {
-                            let label =
-                                TokenFormatter::format(val.round() as i64, unit_mode, true);
+                            let label = TokenFormatter::format_localized(
+                                val.round() as i64,
+                                unit_mode,
+                                true,
+                                lang,
+                            );
                             div()
                                 .text_size(px(9.0))
                                 .text_color(theme_copy.text_secondary)
@@ -296,7 +299,7 @@ pub fn render_trend_chart<V: 'static>(
         .when_some(
             hovered_index.zip(hovered_point),
             |container, (idx, pt)| {
-                let tooltip_w = 166.0f32;
+                let tooltip_w = 176.0f32;
                 let frac = if point_count <= 1 {
                     0.5
                 } else {
@@ -354,39 +357,55 @@ pub fn render_trend_chart<V: 'static>(
                                     div()
                                         .text_size(px(9.5))
                                         .text_color(theme_copy.text_secondary)
-                                        .child(format!("{} 调用", pt.calls)),
+                                        .child(strings.chart_tooltip_calls(pt.calls)),
                                 ),
                         )
                         .child(div().w_full().h(px(1.0)).bg(theme_copy.divider))
                         .child(tooltip_row(
                             theme_copy.total_start,
-                            if metric_mode == MetricMode::WithCache {
-                                "总计"
-                            } else {
-                                "净消耗"
-                            },
-                            TokenFormatter::format(pt.value_for(metric_mode), unit_mode, true),
+                            strings.chart_tooltip_primary(metric_mode),
+                            TokenFormatter::format_localized(
+                                pt.value_for(metric_mode),
+                                unit_mode,
+                                true,
+                                lang,
+                            ),
                             true,
                             &theme_copy,
                         ))
                         .child(tooltip_row(
                             theme_copy.cache_color,
-                            "缓存读取",
-                            TokenFormatter::format(pt.cache_read_tokens, unit_mode, true),
+                            strings.chart_legend_cache(),
+                            TokenFormatter::format_localized(
+                                pt.cache_read_tokens,
+                                unit_mode,
+                                true,
+                                lang,
+                            ),
                             false,
                             &theme_copy,
                         ))
                         .child(tooltip_row(
                             theme_copy.input_color,
-                            "新增输入",
-                            TokenFormatter::format(pt.input_tokens, unit_mode, true),
+                            strings.chart_legend_input(),
+                            TokenFormatter::format_localized(
+                                pt.input_tokens,
+                                unit_mode,
+                                true,
+                                lang,
+                            ),
                             false,
                             &theme_copy,
                         ))
                         .child(tooltip_row(
                             theme_copy.output_color,
-                            "输出",
-                            TokenFormatter::format(pt.output_tokens, unit_mode, true),
+                            strings.chart_legend_output(),
+                            TokenFormatter::format_localized(
+                                pt.output_tokens,
+                                unit_mode,
+                                true,
+                                lang,
+                            ),
                             false,
                             &theme_copy,
                         )),

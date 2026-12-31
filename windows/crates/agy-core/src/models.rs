@@ -1,6 +1,123 @@
 use chrono::{DateTime, Local, Timelike};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::str::FromStr;
+
+/// User-selected application language preference persisted in `preferences.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum AppLanguage {
+    #[serde(rename = "auto")]
+    #[default]
+    Auto,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en-US")]
+    EnUs,
+}
+
+impl AppLanguage {
+    pub const ALL: &'static [AppLanguage] = &[
+        AppLanguage::Auto,
+        AppLanguage::ZhCn,
+        AppLanguage::EnUs,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AppLanguage::Auto => "auto",
+            AppLanguage::ZhCn => "zh-CN",
+            AppLanguage::EnUs => "en-US",
+        }
+    }
+
+    pub fn label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match self {
+            AppLanguage::Auto => match lang {
+                ResolvedLanguage::ZhCn => "跟随系统",
+                ResolvedLanguage::EnUs => "Auto",
+            },
+            AppLanguage::ZhCn => "中文",
+            AppLanguage::EnUs => "English",
+        }
+    }
+
+    pub fn resolve(self, system_language: ResolvedLanguage) -> ResolvedLanguage {
+        match self {
+            AppLanguage::Auto => system_language,
+            AppLanguage::ZhCn => ResolvedLanguage::ZhCn,
+            AppLanguage::EnUs => ResolvedLanguage::EnUs,
+        }
+    }
+}
+
+impl fmt::Display for AppLanguage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for AppLanguage {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let trimmed = s.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        match lower.as_str() {
+            "auto" | "system" => Ok(AppLanguage::Auto),
+            "zh" | "zh-cn" | "zh_cn" | "zh-hans" | "cn" => Ok(AppLanguage::ZhCn),
+            "en" | "en-us" | "en_us" | "english" => Ok(AppLanguage::EnUs),
+            _ => match trimmed {
+                "跟随系统" => Ok(AppLanguage::Auto),
+                "中文" | "简体中文" => Ok(AppLanguage::ZhCn),
+                _ => Err(()),
+            },
+        }
+    }
+}
+
+/// Concrete runtime language resolved from `AppLanguage` + OS locale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum ResolvedLanguage {
+    #[serde(rename = "zh-CN")]
+    #[default]
+    ZhCn,
+    #[serde(rename = "en-US")]
+    EnUs,
+}
+
+impl ResolvedLanguage {
+    /// Resolves a Win32 `LANGID` (e.g. from `GetUserDefaultUILanguage()`) to `ZhCn` or `EnUs`.
+    /// Primary language ID `0x04` (`LANG_CHINESE`) maps to `ZhCn`; all other locales map to `EnUs`.
+    pub fn from_win32_lang_id(lang_id: u16) -> Self {
+        let primary_lang = lang_id & 0x03FF;
+        if primary_lang == 0x04 {
+            ResolvedLanguage::ZhCn
+        } else {
+            ResolvedLanguage::EnUs
+        }
+    }
+
+    pub fn is_zh(self) -> bool {
+        matches!(self, ResolvedLanguage::ZhCn)
+    }
+
+    pub fn is_en(self) -> bool {
+        matches!(self, ResolvedLanguage::EnUs)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ResolvedLanguage::ZhCn => "zh-CN",
+            ResolvedLanguage::EnUs => "en-US",
+        }
+    }
+}
+
+impl fmt::Display for ResolvedLanguage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TimeRange {
@@ -19,11 +136,19 @@ impl TimeRange {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            TimeRange::Today => "今日",
-            TimeRange::Days7 => "7天",
-            TimeRange::Days30 => "30天",
-            TimeRange::All => "全部",
+        self.label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (TimeRange::Today, ResolvedLanguage::ZhCn) => "今日",
+            (TimeRange::Days7, ResolvedLanguage::ZhCn) => "7天",
+            (TimeRange::Days30, ResolvedLanguage::ZhCn) => "30天",
+            (TimeRange::All, ResolvedLanguage::ZhCn) => "全部",
+            (TimeRange::Today, ResolvedLanguage::EnUs) => "Today",
+            (TimeRange::Days7, ResolvedLanguage::EnUs) => "7D",
+            (TimeRange::Days30, ResolvedLanguage::EnUs) => "30D",
+            (TimeRange::All, ResolvedLanguage::EnUs) => "All",
         }
     }
 
@@ -38,10 +163,10 @@ impl TimeRange {
 
     pub fn from_label(raw: &str) -> Option<Self> {
         match raw {
-            "今日" | "today" => Some(TimeRange::Today),
-            "7天" | "7d" => Some(TimeRange::Days7),
-            "30天" | "30d" => Some(TimeRange::Days30),
-            "全部" | "all" => Some(TimeRange::All),
+            "今日" | "today" | "Today" => Some(TimeRange::Today),
+            "7天" | "7d" | "7D" => Some(TimeRange::Days7),
+            "30天" | "30d" | "30D" => Some(TimeRange::Days30),
+            "全部" | "all" | "All" => Some(TimeRange::All),
             _ => None,
         }
     }
@@ -63,23 +188,35 @@ impl MetricMode {
     pub const ALL: &'static [MetricMode] = &[MetricMode::WithCache, MetricMode::NetOnly];
 
     pub fn label(self) -> &'static str {
-        match self {
-            MetricMode::WithCache => "含缓存",
-            MetricMode::NetOnly => "仅净消耗",
+        self.label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (MetricMode::WithCache, ResolvedLanguage::ZhCn) => "含缓存",
+            (MetricMode::NetOnly, ResolvedLanguage::ZhCn) => "仅净消耗",
+            (MetricMode::WithCache, ResolvedLanguage::EnUs) => "With Cache",
+            (MetricMode::NetOnly, ResolvedLanguage::EnUs) => "Net Only",
         }
     }
 
     pub fn short_label(self) -> &'static str {
-        match self {
-            MetricMode::WithCache => "含缓存",
-            MetricMode::NetOnly => "净消耗",
+        self.short_label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn short_label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (MetricMode::WithCache, ResolvedLanguage::ZhCn) => "含缓存",
+            (MetricMode::NetOnly, ResolvedLanguage::ZhCn) => "净消耗",
+            (MetricMode::WithCache, ResolvedLanguage::EnUs) => "With Cache",
+            (MetricMode::NetOnly, ResolvedLanguage::EnUs) => "Net",
         }
     }
 
     pub fn from_label(raw: &str) -> Option<Self> {
         match raw {
-            "含缓存" => Some(MetricMode::WithCache),
-            "仅净消耗" | "净消耗" => Some(MetricMode::NetOnly),
+            "含缓存" | "With Cache" => Some(MetricMode::WithCache),
+            "仅净消耗" | "净消耗" | "Net Only" | "Net" => Some(MetricMode::NetOnly),
             _ => None,
         }
     }
@@ -108,20 +245,28 @@ impl UnitMode {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            UnitMode::Auto => "自动",
-            UnitMode::Yi => "亿",
-            UnitMode::Million => "M",
-            UnitMode::Exact => "精确值",
+        self.label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (UnitMode::Auto, ResolvedLanguage::ZhCn) => "自动",
+            (UnitMode::Yi, ResolvedLanguage::ZhCn) => "亿",
+            (UnitMode::Million, ResolvedLanguage::ZhCn) => "M",
+            (UnitMode::Exact, ResolvedLanguage::ZhCn) => "精确值",
+            (UnitMode::Auto, ResolvedLanguage::EnUs) => "Auto",
+            (UnitMode::Yi, ResolvedLanguage::EnUs) => "B",
+            (UnitMode::Million, ResolvedLanguage::EnUs) => "M",
+            (UnitMode::Exact, ResolvedLanguage::EnUs) => "Exact",
         }
     }
 
     pub fn from_label(raw: &str) -> Option<Self> {
         match raw {
-            "自动" => Some(UnitMode::Auto),
-            "亿" => Some(UnitMode::Yi),
+            "自动" | "Auto" => Some(UnitMode::Auto),
+            "亿" | "B" => Some(UnitMode::Yi),
             "M" => Some(UnitMode::Million),
-            "精确值" => Some(UnitMode::Exact),
+            "精确值" | "Exact" => Some(UnitMode::Exact),
             _ => None,
         }
     }
@@ -148,26 +293,40 @@ impl MenuBarDisplayMode {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            MenuBarDisplayMode::Minimal => "极简模式",
-            MenuBarDisplayMode::Net => "净消耗模式",
-            MenuBarDisplayMode::Dual => "双指标模式",
+        self.label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (MenuBarDisplayMode::Minimal, ResolvedLanguage::ZhCn) => "极简模式",
+            (MenuBarDisplayMode::Net, ResolvedLanguage::ZhCn) => "净消耗模式",
+            (MenuBarDisplayMode::Dual, ResolvedLanguage::ZhCn) => "双指标模式",
+            (MenuBarDisplayMode::Minimal, ResolvedLanguage::EnUs) => "Minimal",
+            (MenuBarDisplayMode::Net, ResolvedLanguage::EnUs) => "Net",
+            (MenuBarDisplayMode::Dual, ResolvedLanguage::EnUs) => "Dual",
         }
     }
 
     pub fn short_label(self) -> &'static str {
-        match self {
-            MenuBarDisplayMode::Minimal => "极简",
-            MenuBarDisplayMode::Net => "净消耗",
-            MenuBarDisplayMode::Dual => "双指标",
+        self.short_label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn short_label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (MenuBarDisplayMode::Minimal, ResolvedLanguage::ZhCn) => "极简",
+            (MenuBarDisplayMode::Net, ResolvedLanguage::ZhCn) => "净消耗",
+            (MenuBarDisplayMode::Dual, ResolvedLanguage::ZhCn) => "双指标",
+            (MenuBarDisplayMode::Minimal, ResolvedLanguage::EnUs) => "Minimal",
+            (MenuBarDisplayMode::Net, ResolvedLanguage::EnUs) => "Net",
+            (MenuBarDisplayMode::Dual, ResolvedLanguage::EnUs) => "Dual",
         }
     }
 
     pub fn from_label(raw: &str) -> Option<Self> {
         match raw {
-            "极简模式" | "极简" => Some(MenuBarDisplayMode::Minimal),
-            "净消耗模式" | "净消耗" => Some(MenuBarDisplayMode::Net),
-            "双指标模式" | "双指标" => Some(MenuBarDisplayMode::Dual),
+            "极简模式" | "极简" | "Minimal" => Some(MenuBarDisplayMode::Minimal),
+            "净消耗模式" | "净消耗" | "Net" => Some(MenuBarDisplayMode::Net),
+            "双指标模式" | "双指标" | "Dual" => Some(MenuBarDisplayMode::Dual),
             _ => None,
         }
     }
@@ -194,18 +353,25 @@ impl MenuBarScope {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            MenuBarScope::TodayWithCache => "今日总计 (含缓存)",
-            MenuBarScope::TodayNet => "今日净消耗",
-            MenuBarScope::Days7WithCache => "近 7 天 (含缓存)",
+        self.label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (MenuBarScope::TodayWithCache, ResolvedLanguage::ZhCn) => "今日总计 (含缓存)",
+            (MenuBarScope::TodayNet, ResolvedLanguage::ZhCn) => "今日净消耗",
+            (MenuBarScope::Days7WithCache, ResolvedLanguage::ZhCn) => "近 7 天 (含缓存)",
+            (MenuBarScope::TodayWithCache, ResolvedLanguage::EnUs) => "Today (w/ Cache)",
+            (MenuBarScope::TodayNet, ResolvedLanguage::EnUs) => "Today Net",
+            (MenuBarScope::Days7WithCache, ResolvedLanguage::EnUs) => "Last 7D (w/ Cache)",
         }
     }
 
     pub fn from_label(raw: &str) -> Option<Self> {
         match raw {
-            "今日总计 (含缓存)" => Some(MenuBarScope::TodayWithCache),
-            "今日净消耗" => Some(MenuBarScope::TodayNet),
-            "近 7 天 (含缓存)" => Some(MenuBarScope::Days7WithCache),
+            "今日总计 (含缓存)" | "Today (w/ Cache)" => Some(MenuBarScope::TodayWithCache),
+            "今日净消耗" | "Today Net" => Some(MenuBarScope::TodayNet),
+            "近 7 天 (含缓存)" | "Last 7D (w/ Cache)" => Some(MenuBarScope::Days7WithCache),
             _ => None,
         }
     }
@@ -227,16 +393,22 @@ impl ChartMode {
     pub const ALL: &'static [ChartMode] = &[ChartMode::Total, ChartMode::Breakdown];
 
     pub fn label(self) -> &'static str {
-        match self {
-            ChartMode::Total => "总计",
-            ChartMode::Breakdown => "分项",
+        self.label_for(ResolvedLanguage::ZhCn)
+    }
+
+    pub fn label_for(self, lang: ResolvedLanguage) -> &'static str {
+        match (self, lang) {
+            (ChartMode::Total, ResolvedLanguage::ZhCn) => "总计",
+            (ChartMode::Breakdown, ResolvedLanguage::ZhCn) => "分项",
+            (ChartMode::Total, ResolvedLanguage::EnUs) => "Total",
+            (ChartMode::Breakdown, ResolvedLanguage::EnUs) => "Breakdown",
         }
     }
 
     pub fn from_label(raw: &str) -> Option<Self> {
         match raw {
-            "总计" => Some(ChartMode::Total),
-            "分项" => Some(ChartMode::Breakdown),
+            "总计" | "Total" => Some(ChartMode::Total),
+            "分项" | "Breakdown" => Some(ChartMode::Breakdown),
             _ => None,
         }
     }
@@ -394,6 +566,10 @@ impl ModelStat {
             MetricMode::NetOnly => self.net_total(),
         }
     }
+
+    pub fn localized_display_name(&self, lang: ResolvedLanguage) -> String {
+        ModelNameMapper::display_name_for(&self.id, lang)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -464,6 +640,17 @@ impl MenuBarSummary {
         display_mode: MenuBarDisplayMode,
         unit: UnitMode,
     ) -> String {
+        self.format_display_text_localized(scope, display_mode, unit, ResolvedLanguage::ZhCn)
+    }
+
+    /// Localized compact text for the floating capsule / tray label.
+    pub fn format_display_text_localized(
+        &self,
+        scope: MenuBarScope,
+        display_mode: MenuBarDisplayMode,
+        unit: UnitMode,
+        lang: ResolvedLanguage,
+    ) -> String {
         let (primary, net, input, output) = match scope {
             MenuBarScope::TodayWithCache => (
                 self.today_with_cache,
@@ -485,11 +672,18 @@ impl MenuBarSummary {
             ),
         };
 
-        let compact = |value: i64| TokenFormatter::format(value, unit, true).replace(' ', "");
-        match display_mode {
-            MenuBarDisplayMode::Minimal => compact(primary),
-            MenuBarDisplayMode::Net => format!("净 {}", compact(net)),
-            MenuBarDisplayMode::Dual => format!("入{}·出{}", compact(input), compact(output)),
+        let compact =
+            |value: i64| TokenFormatter::format_localized(value, unit, true, lang).replace(' ', "");
+        match (display_mode, lang) {
+            (MenuBarDisplayMode::Minimal, _) => compact(primary),
+            (MenuBarDisplayMode::Net, ResolvedLanguage::ZhCn) => format!("净 {}", compact(net)),
+            (MenuBarDisplayMode::Net, ResolvedLanguage::EnUs) => format!("Net {}", compact(net)),
+            (MenuBarDisplayMode::Dual, ResolvedLanguage::ZhCn) => {
+                format!("入{}·出{}", compact(input), compact(output))
+            }
+            (MenuBarDisplayMode::Dual, ResolvedLanguage::EnUs) => {
+                format!("In {}·Out {}", compact(input), compact(output))
+            }
         }
     }
 }
@@ -502,9 +696,16 @@ impl ModelNameMapper {
     ];
 
     pub fn display_name(raw: &str) -> String {
+        Self::display_name_for(raw, ResolvedLanguage::ZhCn)
+    }
+
+    pub fn display_name_for(raw: &str, lang: ResolvedLanguage) -> String {
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown") {
-            return "未标记模型".to_string();
+            return match lang {
+                ResolvedLanguage::ZhCn => "未标记模型".to_string(),
+                ResolvedLanguage::EnUs => "Unlabeled Model".to_string(),
+            };
         }
 
         let lower = trimmed.to_ascii_lowercase();
@@ -579,6 +780,15 @@ pub struct TokenFormatter;
 
 impl TokenFormatter {
     pub fn format(count: i64, unit: UnitMode, compact: bool) -> String {
+        Self::format_localized(count, unit, compact, ResolvedLanguage::ZhCn)
+    }
+
+    pub fn format_localized(
+        count: i64,
+        unit: UnitMode,
+        compact: bool,
+        lang: ResolvedLanguage,
+    ) -> String {
         let is_negative = count < 0;
         let abs_count: i64 = if is_negative {
             if count == i64::MIN {
@@ -592,10 +802,16 @@ impl TokenFormatter {
         let prefix = if is_negative { "-" } else { "" };
 
         match unit {
-            UnitMode::Yi => {
-                let val = abs_count as f64 / 100_000_000.0;
-                format!("{prefix}{val:.2}亿")
-            }
+            UnitMode::Yi => match lang {
+                ResolvedLanguage::ZhCn => {
+                    let val = abs_count as f64 / 100_000_000.0;
+                    format!("{prefix}{val:.2}亿")
+                }
+                ResolvedLanguage::EnUs => {
+                    let val = abs_count as f64 / 1_000_000_000.0;
+                    format!("{prefix}{val:.2}B")
+                }
+            },
             UnitMode::Million => {
                 let val = abs_count as f64 / 1_000_000.0;
                 if val >= 1000.0 {
@@ -611,28 +827,52 @@ impl TokenFormatter {
                 }
             }
             UnitMode::Exact => format!("{prefix}{}", Self::format_with_commas(abs_count)),
-            UnitMode::Auto => {
-                if abs_count >= 100_000_000 {
-                    let val = abs_count as f64 / 100_000_000.0;
-                    format!("{prefix}{val:.2}亿")
-                } else if abs_count >= 1_000_000 {
-                    let val = abs_count as f64 / 1_000_000.0;
-                    if val >= 100.0 {
-                        format!("{prefix}{val:.1}M")
+            UnitMode::Auto => match lang {
+                ResolvedLanguage::ZhCn => {
+                    if abs_count >= 100_000_000 {
+                        let val = abs_count as f64 / 100_000_000.0;
+                        format!("{prefix}{val:.2}亿")
+                    } else if abs_count >= 1_000_000 {
+                        let val = abs_count as f64 / 1_000_000.0;
+                        if val >= 100.0 {
+                            format!("{prefix}{val:.1}M")
+                        } else {
+                            format!("{prefix}{val:.2}M")
+                        }
+                    } else if abs_count >= 1_000 {
+                        let val = abs_count as f64 / 1_000.0;
+                        if compact {
+                            format!("{prefix}{val:.0}K")
+                        } else {
+                            format!("{prefix}{val:.1}K")
+                        }
                     } else {
-                        format!("{prefix}{val:.2}M")
+                        format!("{prefix}{abs_count}")
                     }
-                } else if abs_count >= 1_000 {
-                    let val = abs_count as f64 / 1_000.0;
-                    if compact {
-                        format!("{prefix}{val:.0}K")
-                    } else {
-                        format!("{prefix}{val:.1}K")
-                    }
-                } else {
-                    format!("{prefix}{abs_count}")
                 }
-            }
+                ResolvedLanguage::EnUs => {
+                    if abs_count >= 1_000_000_000 {
+                        let val = abs_count as f64 / 1_000_000_000.0;
+                        format!("{prefix}{val:.2}B")
+                    } else if abs_count >= 1_000_000 {
+                        let val = abs_count as f64 / 1_000_000.0;
+                        if val >= 100.0 {
+                            format!("{prefix}{val:.1}M")
+                        } else {
+                            format!("{prefix}{val:.2}M")
+                        }
+                    } else if abs_count >= 1_000 {
+                        let val = abs_count as f64 / 1_000.0;
+                        if compact {
+                            format!("{prefix}{val:.0}K")
+                        } else {
+                            format!("{prefix}{val:.1}K")
+                        }
+                    } else {
+                        format!("{prefix}{abs_count}")
+                    }
+                }
+            },
         }
     }
 

@@ -6,6 +6,7 @@ struct KpiCardsView: View {
     let range: TimeRange
     let metricMode: MetricMode
     let unitMode: UnitMode
+    let language: ResolvedLanguage
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -22,14 +23,19 @@ struct KpiCardsView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                Text(TokenFormatter.format(totals.value(for: metricMode), unit: unitMode))
+                Text(TokenFormatter.format(totals.value(for: metricMode), unit: unitMode, language: language))
                     .font(.system(size: 19, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
 
-                Text("\(totals.conversations) 会话 · \(formatCalls(totals.calls)) 调用")
+                Text(L10n.sessionsAndCalls(
+                    conversations: totals.conversations,
+                    calls: totals.calls,
+                    formattedCalls: formatCalls(totals.calls),
+                    in: language
+                ))
                     .font(.system(size: 10.5, weight: .regular))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -38,18 +44,18 @@ struct KpiCardsView: View {
 
             // Card 2: Cache Read + Hit Rate Badge
             kpiCard(isAccent: false) {
-                Text("缓存读取")
+                Text(L10n.cacheRead(language))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                Text(TokenFormatter.format(totals.cacheReadTokens, unit: unitMode))
+                Text(TokenFormatter.format(totals.cacheReadTokens, unit: unitMode, language: language))
                     .font(.system(size: 19, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(metricMode == .netOnly ? .secondary : .primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
 
-                Text("命中率 \(TokenFormatter.formatPercent(totals.cacheHitRate))")
+                Text(L10n.hitRateBadge(TokenFormatter.formatPercent(totals.cacheHitRate), in: language))
                     .font(.system(size: 10, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(emeraldTextColor)
@@ -63,18 +69,18 @@ struct KpiCardsView: View {
 
             // Card 3: New Input
             kpiCard(isAccent: false) {
-                Text("新增输入")
+                Text(L10n.newInput(language))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                Text(TokenFormatter.format(totals.inputTokens, unit: unitMode))
+                Text(TokenFormatter.format(totals.inputTokens, unit: unitMode, language: language))
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
 
-                Text("占 \(shareText(for: totals.inputTokens))")
+                Text(L10n.shareOfTotal(shareText(for: totals.inputTokens), in: language))
                     .font(.system(size: 10.5))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -82,18 +88,18 @@ struct KpiCardsView: View {
 
             // Card 4: Output
             kpiCard(isAccent: false) {
-                Text("模型输出")
+                Text(L10n.modelOutput(language))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                Text(TokenFormatter.format(totals.outputTokens, unit: unitMode))
+                Text(TokenFormatter.format(totals.outputTokens, unit: unitMode, language: language))
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
 
-                Text("占 \(shareText(for: totals.outputTokens))")
+                Text(L10n.shareOfTotal(shareText(for: totals.outputTokens), in: language))
                     .font(.system(size: 10.5))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -102,14 +108,7 @@ struct KpiCardsView: View {
     }
 
     private var totalCardTitle: String {
-        switch (range, metricMode) {
-        case (_, .netOnly):
-            return range == .today ? "今日净消耗" : "净消耗总计"
-        case (.today, .withCache):
-            return "今日总计"
-        default:
-            return "全口径总计"
-        }
+        L10n.totalCardTitle(range: range, metricMode: metricMode, in: language)
     }
 
     private var emeraldTextColor: Color {

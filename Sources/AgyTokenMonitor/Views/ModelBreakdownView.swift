@@ -6,6 +6,7 @@ struct ModelBreakdownView: View {
     let range: TimeRange
     let metricMode: MetricMode
     let unitMode: UnitMode
+    let language: ResolvedLanguage
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -30,21 +31,21 @@ struct ModelBreakdownView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(range == .today ? "今日活跃模型" : "模型分布")
+                Text(L10n.modelBreakdownTitle(range: range, in: language))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
 
                 Spacer()
 
                 if !sortedModels.isEmpty {
-                    Text("\(sortedModels.count) 个模型")
+                    Text(L10n.modelCount(sortedModels.count, in: language))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
             }
 
             if sortedModels.isEmpty {
-                Text("当前时间范围内暂无模型调用")
+                Text(L10n.emptyModelCalls(language))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -75,7 +76,7 @@ struct ModelBreakdownView: View {
 
         return VStack(alignment: .leading, spacing: 4.5) {
             HStack(spacing: 6) {
-                Text(stat.displayName)
+                Text(stat.localizedDisplayName(in: language))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -83,7 +84,7 @@ struct ModelBreakdownView: View {
 
                 Spacer(minLength: 8)
 
-                Text("\(TokenFormatter.format(val, unit: unitMode)) · \(TokenFormatter.formatPercent(ratio))")
+                Text("\(TokenFormatter.format(val, unit: unitMode, language: language)) · \(TokenFormatter.formatPercent(ratio))")
                     .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use agy_core::{MetricMode, TimeRange, UnitMode};
+use agy_core::{MetricMode, ResolvedLanguage, TimeRange, UnitMode};
 use gpui::{
     Anchor, AnyElement, Bounds, BoxShadow, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render,
@@ -9,6 +9,7 @@ use gpui::{
     prelude::FluentBuilder, px, white,
 };
 
+use crate::i18n::Strings;
 use crate::state::{AppState, PopoverPage};
 use crate::theme::{Theme, UI_FONT_FAMILY};
 use crate::views::icons::{IconKind, render_icon};
@@ -20,11 +21,20 @@ use crate::views::trend_chart::render_trend_chart;
 pub const POPOVER_WIDTH: f32 = 420.0;
 pub const POPOVER_HEIGHT: f32 = 570.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FooterAction {
+    Refresh,
+    ExportCsv,
+    Settings,
+    Quit,
+}
+
 pub struct PopoverView {
     state: Entity<AppState>,
     focus_handle: FocusHandle,
     unit_menu_open: bool,
     scope_menu_open: bool,
+    hovered_footer_action: Option<FooterAction>,
     plot_bounds: Rc<Cell<Bounds<Pixels>>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -63,13 +73,24 @@ impl PopoverView {
             focus_handle,
             unit_menu_open: false,
             scope_menu_open: false,
+            hovered_footer_action: None,
             plot_bounds: Rc::new(Cell::new(Bounds::default())),
             _subscriptions: vec![sub_state, sub_appearance, sub_activation],
         }
     }
 
     fn render_dashboard(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let (time_range, metric_mode, unit_mode, chart_mode, hovered_index, snapshot, is_syncing, launch_at_login) = {
+        let (
+            time_range,
+            metric_mode,
+            unit_mode,
+            chart_mode,
+            hovered_index,
+            snapshot,
+            is_syncing,
+            launch_at_login,
+            lang,
+        ) = {
             let s = self.state.read(cx);
             (
                 s.time_range,
@@ -80,9 +101,11 @@ impl PopoverView {
                 s.snapshot.clone(),
                 s.is_syncing,
                 s.launch_at_login,
+                s.resolved_language(),
             )
         };
 
+        let strings = Strings::of(lang);
         let theme_copy = *theme;
         let state_ref = self.state.clone();
 
@@ -91,7 +114,7 @@ impl PopoverView {
             .flex_col()
             .size_full()
             // Header
-            .child(self.render_header(time_range, metric_mode, unit_mode, theme, cx))
+            .child(self.render_header(time_range, metric_mode, unit_mode, lang, theme, cx))
             .child(div().w_full().h(px(1.0)).bg(theme.divider))
             // Scrollable main content
             .child(
@@ -112,6 +135,7 @@ impl PopoverView {
                                 snap.range,
                                 metric_mode,
                                 unit_mode,
+                                lang,
                                 &theme_copy,
                             ))
                             .child(render_trend_chart(
@@ -120,6 +144,7 @@ impl PopoverView {
                                 unit_mode,
                                 chart_mode,
                                 hovered_index,
+                                lang,
                                 &state_ref,
                                 self.plot_bounds.clone(),
                                 &theme_copy,
@@ -130,6 +155,7 @@ impl PopoverView {
                                 snap.range,
                                 metric_mode,
                                 unit_mode,
+                                lang,
                                 &theme_copy,
                             ))
                         } else {
@@ -146,7 +172,7 @@ impl PopoverView {
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(theme_copy.text_secondary)
-                                            .child("正在加载本地用量统计…"),
+                                            .child(strings.loading_stats()),
                                     ),
                             )
                         }
@@ -154,7 +180,7 @@ impl PopoverView {
             )
             .child(div().w_full().h(px(1.0)).bg(theme.divider))
             // Footer bar
-            .child(self.render_footer(launch_at_login, is_syncing, theme))
+            .child(self.render_footer(launch_at_login, is_syncing, lang, theme, cx))
             .into_any_element()
     }
 
@@ -163,9 +189,11 @@ impl PopoverView {
         time_range: TimeRange,
         metric_mode: MetricMode,
         unit_mode: UnitMode,
+        lang: ResolvedLanguage,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let strings = Strings::of(lang);
         let theme_copy = *theme;
         let st_range = self.state.clone();
         let st_metric = self.state.clone();
@@ -218,7 +246,7 @@ impl PopoverView {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .whitespace_nowrap()
-                                            .child("AGY Token 监控"),
+                                            .child(strings.app_title()),
                                     ),
                             )
                             .child(
@@ -227,7 +255,7 @@ impl PopoverView {
                                     .text_size(px(10.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.status_green_text)
-                                    .child("实时监听"),
+                                    .child(strings.live_status()),
                             ),
                     )
                     .child(
@@ -265,7 +293,7 @@ impl PopoverView {
                                     .on_click(move |_, _, cx| {
                                         st.update(cx, |s, cx| s.set_time_range(r, cx));
                                     })
-                                    .child(r.label())
+                                    .child(r.label_for(lang))
                             })),
                     ),
             )
@@ -312,7 +340,7 @@ impl PopoverView {
                                     .on_click(move |_, _, cx| {
                                         st.update(cx, |s, cx| s.set_metric_mode(m, cx));
                                     })
-                                    .child(m.short_label())
+                                    .child(m.short_label_for(lang))
                             })),
                     )
                     .child(
@@ -340,7 +368,7 @@ impl PopoverView {
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
-                                    .child(format!("单位: {}", unit_mode.label())),
+                                    .child(strings.unit_prefix(unit_mode.label_for(lang))),
                             )
                             .child(render_icon(
                                 IconKind::ChevronUpDown,
@@ -413,7 +441,7 @@ impl PopoverView {
                                                                                 theme_copy
                                                                                     .text_primary,
                                                                             )
-                                                                            .child(u.label()),
+                                                                            .child(u.label_for(lang)),
                                                                     )
                                                                     .when(is_sel, |row| {
                                                                         row.child(render_icon(
@@ -437,8 +465,11 @@ impl PopoverView {
         &self,
         launch_at_login: bool,
         is_syncing: bool,
+        lang: ResolvedLanguage,
         theme: &Theme,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let strings = Strings::of(lang);
         let st_login = self.state.clone();
         let st_refresh = self.state.clone();
         let st_export = self.state.clone();
@@ -471,7 +502,7 @@ impl PopoverView {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
-                            .child("开机自启"),
+                            .child(strings.launch_at_login_short()),
                     ),
             )
             .child(
@@ -482,27 +513,33 @@ impl PopoverView {
                     .gap(px(4.0))
                     .child(footer_icon_btn(
                         "footer-refresh",
+                        FooterAction::Refresh,
                         IconKind::Refresh,
                         is_syncing,
                         theme,
+                        cx,
                         move |cx| {
                             st_refresh.update(cx, |s, cx| s.trigger_manual_refresh(cx));
                         },
                     ))
                     .child(footer_icon_btn(
                         "footer-export",
+                        FooterAction::ExportCsv,
                         IconKind::CsvDoc,
                         false,
                         theme,
+                        cx,
                         move |cx| {
                             st_export.update(cx, |s, cx| s.trigger_export_csv(cx));
                         },
                     ))
                     .child(footer_icon_btn(
                         "footer-settings",
+                        FooterAction::Settings,
                         IconKind::Gear,
                         false,
                         theme,
+                        cx,
                         move |cx| {
                             st_settings.update(cx, |s, cx| {
                                 s.current_page = PopoverPage::Settings;
@@ -512,9 +549,11 @@ impl PopoverView {
                     ))
                     .child(footer_icon_btn(
                         "footer-quit",
+                        FooterAction::Quit,
                         IconKind::Power,
                         false,
                         theme,
+                        cx,
                         move |cx| {
                             st_quit.update(cx, |s, cx| s.trigger_quit(cx));
                         },
@@ -526,9 +565,20 @@ impl PopoverView {
 impl Render for PopoverView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::from_appearance(window.appearance());
-        let (page, toast_message) = {
+        let (page, toast_message, lang) = {
             let s = self.state.read(cx);
-            (s.current_page, s.toast_message.clone())
+            (s.current_page, s.toast_message.clone(), s.resolved_language())
+        };
+        let strings = Strings::of(lang);
+        let footer_tooltip = if page == PopoverPage::Dashboard && toast_message.is_none() {
+            self.hovered_footer_action.map(|action| match action {
+                FooterAction::Refresh => strings.tooltip_refresh(),
+                FooterAction::ExportCsv => strings.tooltip_export_csv(),
+                FooterAction::Settings => strings.tooltip_settings(),
+                FooterAction::Quit => strings.tooltip_quit(),
+            })
+        } else {
+            None
         };
 
         let content: AnyElement = match page {
@@ -565,6 +615,26 @@ impl Render for PopoverView {
                     .border_color(theme.window_border)
                     .overflow_hidden()
                     .child(content)
+                    .when_some(footer_tooltip, |root, tip| {
+                        root.child(
+                            div()
+                                .absolute()
+                                .bottom(px(42.0))
+                                .right(px(13.0))
+                                .px(px(8.5))
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(theme.tooltip_bg)
+                                .border(px(0.8))
+                                .border_color(theme.tooltip_border)
+                                .shadow_sm()
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .whitespace_nowrap()
+                                .child(tip),
+                        )
+                    })
                     .when_some(toast_message, |root, msg| {
                         root.child(
                             div()
@@ -643,9 +713,11 @@ pub fn render_toggle_switch(
 
 fn footer_icon_btn(
     id: &'static str,
+    action: FooterAction,
     kind: IconKind,
     disabled: bool,
     theme: &Theme,
+    cx: &mut Context<PopoverView>,
     on_click: impl Fn(&mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let theme_copy = *theme;
@@ -665,6 +737,19 @@ fn footer_icon_btn(
         .when(!disabled, |d| {
             d.cursor_pointer().hover(|h| h.bg(theme_copy.control_hover))
         })
+        .on_hover(cx.listener(move |this, is_hovered, _window, cx| {
+            let next = if *is_hovered {
+                Some(action)
+            } else if this.hovered_footer_action == Some(action) {
+                None
+            } else {
+                this.hovered_footer_action
+            };
+            if this.hovered_footer_action != next {
+                this.hovered_footer_action = next;
+                cx.notify();
+            }
+        }))
         .on_click(move |_, _, cx| {
             if !disabled {
                 on_click(cx);

@@ -342,7 +342,11 @@ public final class SQLiteStore: @unchecked Sendable {
         )
     }
 
-    public func fetchSnapshot(range: TimeRange, now: Date = Date()) -> UsageSnapshot {
+    public func fetchSnapshot(
+        range: TimeRange,
+        language: ResolvedLanguage = .zhHans,
+        now: Date = Date()
+    ) -> UsageSnapshot {
         lock.lock()
         defer { lock.unlock() }
 
@@ -381,7 +385,7 @@ public final class SQLiteStore: @unchecked Sendable {
         }
 
         let totals = queryTotalsUnlocked(startTs: startTs, endExclusiveTs: endExclusiveTs)
-        let models = queryModelStatsUnlocked(startTs: startTs, endExclusiveTs: endExclusiveTs)
+        let models = queryModelStatsUnlocked(startTs: startTs, endExclusiveTs: endExclusiveTs, language: language)
         let hourlyRows = queryHourlyRowsUnlocked(startTs: startTs, endExclusiveTs: endExclusiveTs)
         let trend = buildTrend(
             range: range,
@@ -404,11 +408,16 @@ public final class SQLiteStore: @unchecked Sendable {
         )
     }
 
-    public func exportCSV(range: TimeRange, metricMode: MetricMode, now: Date = Date()) -> String {
-        let snapshot = fetchSnapshot(range: range, now: now)
+    public func exportCSV(
+        range: TimeRange,
+        metricMode: MetricMode,
+        language: ResolvedLanguage = .zhHans,
+        now: Date = Date()
+    ) -> String {
+        let snapshot = fetchSnapshot(range: range, language: language, now: now)
         var lines: [String] = []
         lines.reserveCapacity(snapshot.trend.count + 2)
-        lines.append("时间,调用次数,新增输入,缓存读取,模型输出,净消耗,含缓存总计,当前口径(\(metricMode.rawValue))")
+        lines.append(L10n.csvHeader(metricMode: metricMode, in: language))
         for point in snapshot.trend {
             lines.append("\(point.label),\(point.calls),\(point.inputTokens),\(point.cacheReadTokens),\(point.outputTokens),\(point.netTotal),\(point.totalWithCache),\(point.value(for: metricMode))")
         }
@@ -587,7 +596,11 @@ public final class SQLiteStore: @unchecked Sendable {
         )
     }
 
-    private func queryModelStatsUnlocked(startTs: Int64?, endExclusiveTs: Int64?) -> [ModelStat] {
+    private func queryModelStatsUnlocked(
+        startTs: Int64?,
+        endExclusiveTs: Int64?,
+        language: ResolvedLanguage
+    ) -> [ModelStat] {
         guard let db else { return [] }
         let whereClause = (startTs != nil && endExclusiveTs != nil) ? "WHERE u.hour_ts >= ? AND u.hour_ts < ?" : ""
         let sql = """
@@ -616,7 +629,7 @@ public final class SQLiteStore: @unchecked Sendable {
             let rawName = String(cString: namePtr)
             results.append(ModelStat(
                 id: rawName,
-                displayName: ModelNameMapper.displayName(for: rawName),
+                displayName: ModelNameMapper.displayName(for: rawName, language: language),
                 calls: sqlite3_column_int64(stmt, 1),
                 inputTokens: sqlite3_column_int64(stmt, 2),
                 cacheReadTokens: sqlite3_column_int64(stmt, 3),

@@ -1,10 +1,11 @@
-use agy_core::{MenuBarDisplayMode, MenuBarScope, MetricMode, TokenFormatter, UnitMode};
+use agy_core::{AppLanguage, MenuBarDisplayMode, MenuBarScope, MetricMode, UnitMode};
 use gpui::{
     Anchor, AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, anchored, deferred, div,
     prelude::FluentBuilder, px, white,
 };
 
+use crate::i18n::Strings;
 use crate::state::{AppState, PopoverPage};
 use crate::theme::Theme;
 use crate::views::icons::{IconKind, render_icon};
@@ -23,6 +24,9 @@ pub fn render_settings_view<V: 'static>(
     let capsule_display_mode = s.capsule_display_mode;
     let unit_mode = s.unit_mode;
     let metric_mode = s.metric_mode;
+    let effective_lang = s.effective_language();
+    let lang = s.resolved_language();
+    let strings = Strings::of(lang);
     let brain_path = s.brain_root_display_path.clone();
     let indexed_count = s
         .snapshot
@@ -39,11 +43,7 @@ pub fn render_settings_view<V: 'static>(
     let launch_at_login = s.launch_at_login;
     let launch_note = s.launch_at_login_note.clone();
 
-    let watcher_status = format!(
-        "实时监听中 · 已索引 {} 个会话 · 缓存 {}",
-        indexed_count,
-        TokenFormatter::format_bytes(cache_bytes)
-    );
+    let watcher_status = strings.settings_watcher_status(indexed_count, cache_bytes);
 
     let theme_copy = *theme;
     let st_back = state.clone();
@@ -53,6 +53,7 @@ pub fn render_settings_view<V: 'static>(
     let st_unit = state.clone();
     let st_metric = state.clone();
     let st_rebuild = state.clone();
+    let st_lang = state.clone();
     let st_login = state.clone();
     let st_export = state.clone();
 
@@ -98,7 +99,7 @@ pub fn render_settings_view<V: 'static>(
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.accent)
-                                .child("返回"),
+                                .child(strings.settings_back()),
                         ),
                 )
                 .child(
@@ -106,7 +107,7 @@ pub fn render_settings_view<V: 'static>(
                         .text_size(px(13.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
-                        .child("偏好设置"),
+                        .child(strings.settings_title()),
                 ),
         )
         .child(div().w_full().h(px(1.0)).bg(theme.divider))
@@ -124,7 +125,7 @@ pub fn render_settings_view<V: 'static>(
                 .gap(px(9.0))
                 // Section 1: Floating Capsule & Tray Display
                 .child(settings_card(
-                    "悬浮胶囊与托盘显示",
+                    strings.settings_section_capsule(),
                     theme,
                     div()
                         .flex()
@@ -142,7 +143,7 @@ pub fn render_settings_view<V: 'static>(
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_primary)
-                                        .child("显示桌面悬浮胶囊"),
+                                        .child(strings.settings_show_capsule()),
                                 )
                                 .child(render_toggle_switch(
                                     "settings-capsule-toggle",
@@ -166,7 +167,7 @@ pub fn render_settings_view<V: 'static>(
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_primary)
-                                        .child("展示指标"),
+                                        .child(strings.settings_scope()),
                                 )
                                 .child(
                                     div()
@@ -192,7 +193,7 @@ pub fn render_settings_view<V: 'static>(
                                                 .text_size(px(11.0))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
-                                                .child(capsule_scope.label()),
+                                                .child(capsule_scope.label_for(lang)),
                                         )
                                         .child(render_icon(
                                             IconKind::ChevronUpDown,
@@ -210,7 +211,7 @@ pub fn render_settings_view<V: 'static>(
                                                         .child(
                                                             div()
                                                                 .mt(px(4.0))
-                                                                .w(px(164.0))
+                                                                .w(px(174.0))
                                                                 .p(px(4.0))
                                                                 .rounded(px(8.0))
                                                                 .bg(theme_copy.tooltip_bg)
@@ -289,7 +290,7 @@ pub fn render_settings_view<V: 'static>(
                                                                                                 .text_primary,
                                                                                         )
                                                                                         .child(
-                                                                                            sc.label(),
+                                                                                            sc.label_for(lang),
                                                                                         ),
                                                                                 )
                                                                                 .when(
@@ -325,13 +326,13 @@ pub fn render_settings_view<V: 'static>(
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_primary)
-                                        .child("显示模式"),
+                                        .child(strings.settings_display_mode()),
                                 )
                                 .child(compact_segmented(
                                     "settings-display",
                                     MenuBarDisplayMode::ALL,
                                     capsule_display_mode,
-                                    |m| m.short_label(),
+                                    move |m| m.short_label_for(lang),
                                     theme,
                                     move |m, cx| {
                                         st_display
@@ -351,13 +352,13 @@ pub fn render_settings_view<V: 'static>(
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_primary)
-                                        .child("数值单位"),
+                                        .child(strings.settings_unit()),
                                 )
                                 .child(compact_segmented(
                                     "settings-unit",
                                     UnitMode::ALL,
                                     unit_mode,
-                                    |u| u.label(),
+                                    move |u| u.label_for(lang),
                                     theme,
                                     move |u, cx| {
                                         st_unit.update(cx, |s, cx| s.set_unit_mode(u, cx));
@@ -376,13 +377,13 @@ pub fn render_settings_view<V: 'static>(
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_primary)
-                                        .child("默认口径"),
+                                        .child(strings.settings_default_metric()),
                                 )
                                 .child(compact_segmented(
                                     "settings-metric",
                                     MetricMode::ALL,
                                     metric_mode,
-                                    |m| m.label(),
+                                    move |m| m.label_for(lang),
                                     theme,
                                     move |m, cx| {
                                         st_metric.update(cx, |s, cx| s.set_metric_mode(m, cx));
@@ -392,7 +393,7 @@ pub fn render_settings_view<V: 'static>(
                 ))
                 // Section 2: Data Source & Watcher
                 .child(settings_card(
-                    "数据源与监听",
+                    strings.settings_section_data(),
                     theme,
                     div()
                         .flex()
@@ -470,22 +471,23 @@ pub fn render_settings_view<V: 'static>(
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .child(if is_rebuilding {
-                                            "正在重建本地索引…"
+                                            strings.settings_rebuilding()
                                         } else {
-                                            "重建本地索引"
+                                            strings.settings_rebuild()
                                         }),
                                 ),
                         ),
                 ))
-                // Section 3: System Behavior
+                // Section 3: System Behavior & Language
                 .child(settings_card(
-                    "系统行为",
+                    strings.settings_section_system(),
                     theme,
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(7.0))
                         .w_full()
+                        // Language selector
                         .child(
                             div()
                                 .flex()
@@ -496,7 +498,31 @@ pub fn render_settings_view<V: 'static>(
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_primary)
-                                        .child("登录时自动启动"),
+                                        .child(strings.settings_language()),
+                                )
+                                .child(compact_segmented(
+                                    "settings-language",
+                                    AppLanguage::ALL,
+                                    effective_lang,
+                                    move |opt| opt.label_for(lang),
+                                    theme,
+                                    move |opt, cx| {
+                                        st_lang.update(cx, |s, cx| s.set_language(opt, cx));
+                                    },
+                                )),
+                        )
+                        .child(div().w_full().h(px(1.0)).bg(theme.divider))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(theme.text_primary)
+                                        .child(strings.settings_launch_at_login()),
                                 )
                                 .child(render_toggle_switch(
                                     "settings-login-toggle",
@@ -542,7 +568,7 @@ pub fn render_settings_view<V: 'static>(
                                         .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
-                                        .child("导出当前范围 CSV 报表"),
+                                        .child(strings.settings_export_csv()),
                                 ),
                         ),
                 )),

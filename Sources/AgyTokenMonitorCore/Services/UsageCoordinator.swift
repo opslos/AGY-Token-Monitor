@@ -79,13 +79,15 @@ public final class UsageCoordinator: @unchecked Sendable {
 
     public func loadSnapshot(
         range: TimeRange,
+        language: ResolvedLanguage = .zhHans,
         completion: @escaping @Sendable (UsageSnapshot) -> Void
     ) {
         engineQueue.async { [weak self] in
             guard let self else { return }
             self.ensureStoreUnlocked()
             let now = Date()
-            let snapshot = self.store?.fetchSnapshot(range: range, now: now) ?? UsageSnapshot.empty(range: range, now: now)
+            let snapshot = self.store?.fetchSnapshot(range: range, language: language, now: now)
+                ?? UsageSnapshot.empty(range: range, now: now)
             completion(snapshot)
         }
     }
@@ -93,12 +95,13 @@ public final class UsageCoordinator: @unchecked Sendable {
     public func exportCSV(
         range: TimeRange,
         metricMode: MetricMode,
+        language: ResolvedLanguage = .zhHans,
         completion: @escaping @Sendable (String) -> Void
     ) {
         engineQueue.async { [weak self] in
             guard let self else { return }
             self.ensureStoreUnlocked()
-            let csv = self.store?.exportCSV(range: range, metricMode: metricMode, now: Date()) ?? ""
+            let csv = self.store?.exportCSV(range: range, metricMode: metricMode, language: language, now: Date()) ?? ""
             completion(csv)
         }
     }

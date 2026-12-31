@@ -45,9 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let lang = preferences.resolvedLanguage
         if let button = item.button {
             let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-            if let image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "AGY Token 监控")?
+            if let image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: L10n.appTitle(lang))?
                 .withSymbolConfiguration(symbolConfig) {
                 image.isTemplate = true
                 button.image = image
@@ -55,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.imagePosition = .imageLeading
             button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             button.title = " --"
-            button.toolTip = "AGY Token 监控"
+            button.toolTip = L10n.appTitle(lang)
             button.target = self
             button.action = #selector(handleStatusItemClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -89,6 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func updateStatusBarTitle() {
         guard let button = statusItem?.button else { return }
+        let lang = preferences.resolvedLanguage
+        button.toolTip = L10n.appTitle(lang)
+        button.image?.accessibilityDescription = L10n.appTitle(lang)
+
         guard let summary = latestSummary else {
             button.title = " --"
             return
@@ -120,20 +125,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let unit = preferences.unitMode
         switch preferences.menuBarDisplayMode {
         case .minimal:
-            let formatted = compactToken(primary, unit: unit)
+            let formatted = compactToken(primary, unit: unit, language: lang)
             button.title = " \(formatted)"
         case .net:
-            let formatted = compactToken(net, unit: unit)
-            button.title = " 净 \(formatted)"
+            let formatted = compactToken(net, unit: unit, language: lang)
+            button.title = L10n.statusBarNet(formatted, in: lang)
         case .dual:
-            let inStr = compactToken(input, unit: unit)
-            let outStr = compactToken(output, unit: unit)
-            button.title = " 入\(inStr)·出\(outStr)"
+            let inStr = compactToken(input, unit: unit, language: lang)
+            let outStr = compactToken(output, unit: unit, language: lang)
+            button.title = L10n.statusBarDual(input: inStr, output: outStr, in: lang)
         }
     }
 
-    private func compactToken(_ value: Int64, unit: UnitMode) -> String {
-        TokenFormatter.format(value, unit: unit, compact: true)
+    private func compactToken(_ value: Int64, unit: UnitMode, language: ResolvedLanguage) -> String {
+        TokenFormatter.format(value, unit: unit, compact: true, language: language)
             .replacingOccurrences(of: " ", with: "")
     }
 
@@ -155,19 +160,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func showContextMenu() {
         guard let statusItem else { return }
+        let lang = preferences.resolvedLanguage
         let menu = NSMenu()
 
-        let refreshItem = NSMenuItem(title: "立即刷新", action: #selector(menuRefreshAction), keyEquivalent: "r")
+        let refreshItem = NSMenuItem(title: L10n.menuRefresh(lang), action: #selector(menuRefreshAction), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
 
-        let settingsItem = NSMenuItem(title: "偏好设置…", action: #selector(menuOpenSettingsAction), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: L10n.menuPreferences(lang), action: #selector(menuOpenSettingsAction), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 AGY Token 监控", action: #selector(menuQuitAction), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: L10n.menuQuit(lang), action: #selector(menuQuitAction), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 

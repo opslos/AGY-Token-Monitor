@@ -11,10 +11,28 @@ public final class AppPreferences: ObservableObject {
         static let chartMode = "agy.preferences.chartMode"
         static let menuBarDisplayMode = "agy.preferences.menuBarDisplayMode"
         static let menuBarScope = "agy.preferences.menuBarScope"
+        static let language = "agy.preferences.language"
+    }
+
+    private enum LaunchAtLoginNoteKind {
+        case requiresAppBundle
+        case unauthorized
     }
 
     private let defaults: UserDefaults
     private var isSyncingLaunchAtLogin = false
+    private var launchAtLoginNoteKind: LaunchAtLoginNoteKind?
+
+    @Published public var appLanguage: AppLanguage {
+        didSet {
+            defaults.set(appLanguage.rawValue, forKey: Keys.language)
+            updateLaunchAtLoginNoteLanguage()
+        }
+    }
+
+    public var resolvedLanguage: ResolvedLanguage {
+        appLanguage.resolved()
+    }
 
     @Published public var timeRange: TimeRange {
         didSet { defaults.set(timeRange.rawValue, forKey: Keys.timeRange) }
@@ -51,6 +69,7 @@ public final class AppPreferences: ObservableObject {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.appLanguage = defaults.string(forKey: Keys.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
         self.timeRange = defaults.string(forKey: Keys.timeRange).flatMap(TimeRange.init(rawValue:)) ?? .days7
         self.metricMode = defaults.string(forKey: Keys.metricMode).flatMap(MetricMode.init(rawValue:)) ?? .withCache
         self.unitMode = defaults.string(forKey: Keys.unitMode).flatMap(UnitMode.init(rawValue:)) ?? .yi
@@ -74,9 +93,22 @@ public final class AppPreferences: ObservableObject {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
     }
 
+    private func updateLaunchAtLoginNoteLanguage() {
+        let lang = resolvedLanguage
+        switch launchAtLoginNoteKind {
+        case .requiresAppBundle:
+            launchAtLoginNote = L10n.launchAtLoginRequiresApp(lang)
+        case .unauthorized:
+            launchAtLoginNote = L10n.launchAtLoginUnauthorized(lang)
+        case nil:
+            launchAtLoginNote = nil
+        }
+    }
+
     private func applyLaunchAtLogin(_ enabled: Bool) {
         guard isRunningFromAppBundle else {
-            launchAtLoginNote = "需安装为 .app 后方可启用开机自启"
+            launchAtLoginNoteKind = .requiresAppBundle
+            updateLaunchAtLoginNoteLanguage()
             isSyncingLaunchAtLogin = true
             launchAtLogin = false
             isSyncingLaunchAtLogin = false
@@ -88,79 +120,12 @@ public final class AppPreferences: ObservableObject {
             } else {
                 try SMAppService.mainApp.unregister()
             }
+            launchAtLoginNoteKind = nil
             launchAtLoginNote = nil
         } catch {
-            launchAtLoginNote = "系统设置未授权自启（请在系统设置-登录项中确认）"
+            launchAtLoginNoteKind = .unauthorized
+            updateLaunchAtLoginNoteLanguage()
             refreshLaunchAtLoginStatus()
-        }
-    }
-}
-
-// MARK: - Simplified Chinese UI Display Labels
-
-extension TimeRange {
-    var uiLabel: String {
-        switch self {
-        case .today: return "今日"
-        case .days7: return "7天"
-        case .days30: return "30天"
-        case .all: return "全部"
-        }
-    }
-}
-
-extension MetricMode {
-    var uiShortLabel: String {
-        switch self {
-        case .withCache: return "含缓存"
-        case .netOnly: return "净消耗"
-        }
-    }
-
-    var uiSettingsLabel: String {
-        switch self {
-        case .withCache: return "含缓存"
-        case .netOnly: return "仅净消耗"
-        }
-    }
-}
-
-extension UnitMode {
-    var uiLabel: String {
-        switch self {
-        case .auto: return "自动"
-        case .yi: return "亿"
-        case .million: return "M"
-        case .exact: return "精确值"
-        }
-    }
-}
-
-extension MenuBarDisplayMode {
-    var uiShortLabel: String {
-        switch self {
-        case .minimal: return "极简"
-        case .net: return "净消耗"
-        case .dual: return "双指标"
-        }
-    }
-}
-
-extension MenuBarScope {
-    var uiLabel: String {
-        switch self {
-        case .todayWithCache: return "今日总计 (含缓存)"
-        case .todayNet: return "今日净消耗"
-        case .days7WithCache: return "近 7 天 (含缓存)"
-        }
-    }
-}
-
-extension ChartMode {
-    var uiLabel: String {
-        switch self {
-        case .total: return "总计"
-        case .breakdown: return "分项"
         }
     }
 }

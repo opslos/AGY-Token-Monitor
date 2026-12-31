@@ -112,6 +112,7 @@ pub fn apply_prefs_to_state(prefs: &AppPreferences, state: &mut AppState) {
     state.capsule_enabled = prefs.capsule_enabled;
     state.capsule_position = prefs.capsule_position;
     state.launch_at_login = prefs.launch_at_login;
+    state.language = prefs.language;
 }
 
 pub fn snapshot_prefs_from_state(state: &AppState) -> AppPreferences {
@@ -125,5 +126,6 @@ pub fn snapshot_prefs_from_state(state: &AppState) -> AppPreferences {
         capsule_enabled: state.capsule_enabled,
         capsule_position: state.capsule_position,
         launch_at_login: state.launch_at_login,
+        language: state.language,
     }
 }

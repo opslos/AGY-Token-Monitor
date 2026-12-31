@@ -1,4 +1,4 @@
-use crate::models::{MenuBarSummary, MetricMode, TimeRange, UsageSnapshot};
+use crate::models::{MenuBarSummary, MetricMode, ResolvedLanguage, TimeRange, UsageSnapshot};
 use crate::scanner::TranscriptScanner;
 use crate::store::SQLiteStore;
 use crate::watcher::DirectoryWatcher;
@@ -32,6 +32,7 @@ enum EngineCommand {
     ExportCsv {
         range: TimeRange,
         metric_mode: MetricMode,
+        lang: ResolvedLanguage,
         with_bom: bool,
         reply: Option<Sender<String>>,
         on_complete: Option<Box<dyn FnOnce(String) + Send>>,
@@ -180,12 +181,23 @@ impl UsageCoordinator {
 
     /// Synchronously exports CSV (without BOM, matching macOS `SQLiteStore.exportCSV`).
     pub fn export_csv(&self, range: TimeRange, metric_mode: MetricMode) -> String {
+        self.export_csv_localized(range, metric_mode, ResolvedLanguage::ZhCn)
+    }
+
+    /// Synchronously exports localized CSV (without BOM).
+    pub fn export_csv_localized(
+        &self,
+        range: TimeRange,
+        metric_mode: MetricMode,
+        lang: ResolvedLanguage,
+    ) -> String {
         let (tx, rx) = crossbeam_channel::bounded(1);
         if self
             .cmd_tx
             .send(EngineCommand::ExportCsv {
                 range,
                 metric_mode,
+                lang,
                 with_bom: false,
                 reply: Some(tx),
                 on_complete: None,
@@ -200,12 +212,23 @@ impl UsageCoordinator {
 
     /// Synchronously exports CSV prefixed with UTF-8 BOM (`\u{FEFF}`) for Excel compatibility.
     pub fn export_csv_with_bom(&self, range: TimeRange, metric_mode: MetricMode) -> String {
+        self.export_csv_with_bom_localized(range, metric_mode, ResolvedLanguage::ZhCn)
+    }
+
+    /// Synchronously exports localized CSV prefixed with UTF-8 BOM (`\u{FEFF}`).
+    pub fn export_csv_with_bom_localized(
+        &self,
+        range: TimeRange,
+        metric_mode: MetricMode,
+        lang: ResolvedLanguage,
+    ) -> String {
         let (tx, rx) = crossbeam_channel::bounded(1);
         if self
             .cmd_tx
             .send(EngineCommand::ExportCsv {
                 range,
                 metric_mode,
+                lang,
                 with_bom: true,
                 reply: Some(tx),
                 on_complete: None,
@@ -223,9 +246,23 @@ impl UsageCoordinator {
     where
         F: FnOnce(String) + Send + 'static,
     {
+        self.export_csv_async_localized(range, metric_mode, ResolvedLanguage::ZhCn, on_complete);
+    }
+
+    /// Non-blocking localized CSV export for UI callers.
+    pub fn export_csv_async_localized<F>(
+        &self,
+        range: TimeRange,
+        metric_mode: MetricMode,
+        lang: ResolvedLanguage,
+        on_complete: F,
+    ) where
+        F: FnOnce(String) + Send + 'static,
+    {
         let _ = self.cmd_tx.send(EngineCommand::ExportCsv {
             range,
             metric_mode,
+            lang,
             with_bom: false,
             reply: None,
             on_complete: Some(Box::new(on_complete)),
@@ -407,6 +444,7 @@ fn run_engine_loop(
             EngineCommand::ExportCsv {
                 range,
                 metric_mode,
+                lang,
                 with_bom,
                 reply,
                 on_complete,
@@ -417,9 +455,9 @@ fn run_engine_loop(
                     .as_ref()
                     .map(|s| {
                         if with_bom {
-                            s.export_csv_with_bom(range, metric_mode)
+                            s.export_csv_with_bom_localized(range, metric_mode, lang)
                         } else {
-                            s.export_csv(range, metric_mode)
+                            s.export_csv_localized(range, metric_mode, lang)
                         }
                     })
                     .unwrap_or_default();

@@ -1,9 +1,10 @@
-use agy_core::{MetricMode, ModelStat, TimeRange, TokenFormatter, UnitMode};
+use agy_core::{MetricMode, ModelStat, ResolvedLanguage, TimeRange, TokenFormatter, UnitMode};
 use gpui::{
     AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, linear_color_stop,
     linear_gradient, prelude::FluentBuilder, px, relative,
 };
 
+use crate::i18n::Strings;
 use crate::theme::Theme;
 
 pub fn render_model_breakdown(
@@ -11,8 +12,10 @@ pub fn render_model_breakdown(
     range: TimeRange,
     metric_mode: MetricMode,
     unit_mode: UnitMode,
+    lang: ResolvedLanguage,
     theme: &Theme,
 ) -> AnyElement {
+    let strings = Strings::of(lang);
     let mut sorted: Vec<&ModelStat> = models
         .iter()
         .filter(|m| m.value_for(metric_mode) > 0 || m.calls > 0)
@@ -25,11 +28,7 @@ pub fn render_model_breakdown(
         .sum::<i64>()
         .max(1);
 
-    let title = if range == TimeRange::Today {
-        "今日活跃模型"
-    } else {
-        "模型分布"
-    };
+    let title = strings.models_title(range);
 
     let mut card = div()
         .flex()
@@ -62,7 +61,7 @@ pub fn render_model_breakdown(
                     div()
                         .text_size(px(10.5))
                         .text_color(theme.text_secondary)
-                        .child(format!("{} 个模型", sorted.len())),
+                        .child(strings.models_count(sorted.len())),
                 )
             }),
     );
@@ -77,7 +76,7 @@ pub fn render_model_breakdown(
                 .py(px(14.0))
                 .text_size(px(11.5))
                 .text_color(theme.text_secondary)
-                .child("当前时间范围内暂无模型调用"),
+                .child(strings.models_empty()),
         );
     } else {
         card = card.child(
@@ -90,7 +89,7 @@ pub fn render_model_breakdown(
                     let val = stat.value_for(metric_mode);
                     let ratio = (val as f64 / grand_total as f64).clamp(0.0, 1.0);
                     let pct_str = TokenFormatter::format_percent(ratio);
-                    let val_str = TokenFormatter::format(val, unit_mode, false);
+                    let val_str = TokenFormatter::format_localized(val, unit_mode, false, lang);
                     let (c0, c1) = theme.model_bar_palette(index);
                     let bar_bg = linear_gradient(
                         90.0,
@@ -124,7 +123,7 @@ pub fn render_model_breakdown(
                                         .text_color(theme.text_primary)
                                         .whitespace_nowrap()
                                         .overflow_hidden()
-                                        .child(stat.display_name.clone()),
+                                        .child(stat.localized_display_name(lang)),
                                 )
                                 .child(
                                     div()

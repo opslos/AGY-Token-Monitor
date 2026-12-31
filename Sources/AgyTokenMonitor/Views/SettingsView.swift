@@ -6,6 +6,10 @@ struct SettingsView: View {
     @ObservedObject var preferences: AppPreferences
     @Environment(\.colorScheme) private var colorScheme
 
+    private var lang: ResolvedLanguage {
+        preferences.resolvedLanguage
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topNavBar
@@ -37,7 +41,7 @@ struct SettingsView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 11.5, weight: .semibold))
-                        Text("返回")
+                        Text(L10n.back(lang))
                             .font(.system(size: 12.5, weight: .medium))
                     }
                     .foregroundStyle(Color.accentColor)
@@ -47,7 +51,7 @@ struct SettingsView: View {
                 Spacer()
             }
 
-            Text("偏好设置")
+            Text(L10n.preferencesTitle(lang))
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.primary)
         }
@@ -56,37 +60,37 @@ struct SettingsView: View {
     // MARK: - Section 1: Menu Bar Display
 
     private var menuBarDisplaySection: some View {
-        settingsCard(title: "状态栏显示") {
+        settingsCard(title: L10n.sectionMenuBarDisplay(lang)) {
             VStack(spacing: 10) {
                 // Scope picker
                 HStack {
-                    Text("展示指标")
+                    Text(L10n.settingMetricScope(lang))
                         .font(.system(size: 12))
                         .foregroundStyle(.primary)
                     Spacer()
                     Picker("", selection: $preferences.menuBarScope) {
                         ForEach(MenuBarScope.allCases) { scope in
-                            Text(scope.uiLabel).tag(scope)
+                            Text(scope.uiLabel(in: lang)).tag(scope)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .controlSize(.small)
-                    .frame(maxWidth: 185, alignment: .trailing)
+                    .frame(maxWidth: 195, alignment: .trailing)
                 }
 
                 Divider().opacity(0.35)
 
                 // Display mode segmented
                 HStack {
-                    Text("显示模式")
+                    Text(L10n.settingDisplayMode(lang))
                         .font(.system(size: 12))
                         .foregroundStyle(.primary)
                     Spacer()
                     compactSegmented(
                         items: MenuBarDisplayMode.allCases,
                         selection: $preferences.menuBarDisplayMode,
-                        label: { $0.uiShortLabel }
+                        label: { $0.uiShortLabel(in: lang) }
                     )
                 }
 
@@ -94,14 +98,14 @@ struct SettingsView: View {
 
                 // Unit mode segmented
                 HStack {
-                    Text("数值单位")
+                    Text(L10n.settingUnitMode(lang))
                         .font(.system(size: 12))
                         .foregroundStyle(.primary)
                     Spacer()
                     compactSegmented(
                         items: UnitMode.allCases,
                         selection: $preferences.unitMode,
-                        label: { $0.uiLabel }
+                        label: { $0.uiLabel(in: lang) }
                     )
                 }
 
@@ -109,14 +113,14 @@ struct SettingsView: View {
 
                 // Metric mode segmented
                 HStack {
-                    Text("默认口径")
+                    Text(L10n.settingDefaultMetric(lang))
                         .font(.system(size: 12))
                         .foregroundStyle(.primary)
                     Spacer()
                     compactSegmented(
                         items: MetricMode.allCases,
                         selection: $preferences.metricMode,
-                        label: { $0.uiSettingsLabel }
+                        label: { $0.uiSettingsLabel(in: lang) }
                     )
                 }
             }
@@ -126,7 +130,7 @@ struct SettingsView: View {
     // MARK: - Section 2: Data Source & Watcher
 
     private var dataSourceSection: some View {
-        settingsCard(title: "数据源与监听") {
+        settingsCard(title: L10n.sectionDataSource(lang)) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 7) {
                     Image(systemName: "folder.fill")
@@ -161,7 +165,7 @@ struct SettingsView: View {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .font(.system(size: 11.5, weight: .medium))
                         }
-                        Text(viewModel.isRebuilding ? "正在重建本地索引…" : "重建本地索引")
+                        Text(viewModel.isRebuilding ? L10n.rebuildingIndex(lang) : L10n.rebuildIndex(lang))
                             .font(.system(size: 12, weight: .medium))
                     }
                     .frame(maxWidth: .infinity)
@@ -184,16 +188,30 @@ struct SettingsView: View {
     private var watcherStatusText: String {
         let count = viewModel.snapshot?.indexedConversationCount ?? 0
         let sizeText = TokenFormatter.formatBytes(viewModel.snapshot?.cacheFileSizeBytes ?? 0)
-        return "实时监听中 · 已索引 \(count) 个会话 · 缓存 \(sizeText)"
+        return L10n.watcherStatus(sessions: count, cacheSize: sizeText, in: lang)
     }
 
     // MARK: - Section 3: System Behavior
 
     private var systemBehaviorSection: some View {
-        settingsCard(title: "系统行为") {
+        settingsCard(title: L10n.sectionSystemBehavior(lang)) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("登录时自动启动")
+                    Text(L10n.settingInterfaceLanguage(lang))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    compactSegmented(
+                        items: AppLanguage.allCases,
+                        selection: $preferences.appLanguage,
+                        label: { $0.uiLabel(in: lang) }
+                    )
+                }
+
+                Divider().opacity(0.35)
+
+                HStack {
+                    Text(L10n.settingLaunchAtLogin(lang))
                         .font(.system(size: 12))
                         .foregroundStyle(.primary)
                     Spacer()
@@ -217,7 +235,7 @@ struct SettingsView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 11.5, weight: .medium))
-                        Text("导出当前范围 CSV 报表")
+                        Text(L10n.exportCSVButton(lang))
                             .font(.system(size: 12, weight: .medium))
                     }
                     .frame(maxWidth: .infinity)

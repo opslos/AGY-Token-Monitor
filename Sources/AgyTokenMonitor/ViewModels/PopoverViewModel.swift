@@ -71,7 +71,8 @@ public final class PopoverViewModel: ObservableObject {
         if snapshot == nil {
             isLoading = true
         }
-        coordinator.loadSnapshot(range: range) { [weak self] loaded in
+        let language = preferences.resolvedLanguage
+        coordinator.loadSnapshot(range: range, language: language) { [weak self] loaded in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Discard stale async results if user switched range while loading.
@@ -91,7 +92,7 @@ public final class PopoverViewModel: ObservableObject {
                 guard let self else { return }
                 self.isSyncing = false
                 self.refreshSnapshot()
-                self.showToast("已刷新最新用量")
+                self.showToast(L10n.toastRefreshed(self.preferences.resolvedLanguage))
             }
         }
     }
@@ -104,7 +105,7 @@ public final class PopoverViewModel: ObservableObject {
                 guard let self else { return }
                 self.isRebuilding = false
                 self.refreshSnapshot()
-                self.showToast("本地索引已重建")
+                self.showToast(L10n.toastRebuilt(self.preferences.resolvedLanguage))
             }
         }
     }
@@ -112,7 +113,8 @@ public final class PopoverViewModel: ObservableObject {
     public func exportCSV() {
         let range = preferences.timeRange
         let metric = preferences.metricMode
-        coordinator.exportCSV(range: range, metricMode: metric) { [weak self] csvContent in
+        let language = preferences.resolvedLanguage
+        coordinator.exportCSV(range: range, metricMode: metric, language: language) { [weak self] csvContent in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.presentSavePanel(csv: csvContent, range: range)
@@ -125,8 +127,9 @@ public final class PopoverViewModel: ObservableObject {
     }
 
     private func presentSavePanel(csv: String, range: TimeRange) {
+        let lang = preferences.resolvedLanguage
         let panel = NSSavePanel()
-        panel.title = "导出 Token 统计报表"
+        panel.title = L10n.exportPanelTitle(lang)
         panel.nameFieldStringValue = "agy_tokens_\(range.fileSlug).csv"
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.canCreateDirectories = true
@@ -136,12 +139,12 @@ public final class PopoverViewModel: ObservableObject {
         guard response == .OK, let url = panel.url else { return }
 
         do {
-            // Prefix UTF-8 BOM so Chinese headers render cleanly in Excel/Numbers.
+            // Prefix UTF-8 BOM so localized headers render cleanly in Excel/Numbers.
             let bomCSV = "\u{FEFF}" + csv
             try bomCSV.write(to: url, atomically: true, encoding: .utf8)
-            showToast("已导出至 \(url.lastPathComponent)")
+            showToast(L10n.toastExported(url.lastPathComponent, in: lang))
         } catch {
-            showToast("导出失败：\(error.localizedDescription)")
+            showToast(L10n.toastExportFailed(error.localizedDescription, in: lang))
         }
     }
 

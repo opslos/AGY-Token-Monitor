@@ -1,6 +1,7 @@
-use agy_core::{MetricMode, TimeRange, TokenFormatter, TokenTotals, UnitMode};
+use agy_core::{MetricMode, ResolvedLanguage, TimeRange, TokenFormatter, TokenTotals, UnitMode};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px};
 
+use crate::i18n::Strings;
 use crate::state::format_with_commas;
 use crate::theme::Theme;
 
@@ -9,35 +10,31 @@ pub fn render_kpi_cards(
     range: TimeRange,
     metric_mode: MetricMode,
     unit_mode: UnitMode,
+    lang: ResolvedLanguage,
     theme: &Theme,
 ) -> AnyElement {
-    let total_title = match (range, metric_mode) {
-        (_, MetricMode::NetOnly) => {
-            if range == TimeRange::Today {
-                "今日净消耗"
-            } else {
-                "净消耗总计"
-            }
-        }
-        (TimeRange::Today, MetricMode::WithCache) => "今日总计",
-        _ => "全口径总计",
-    };
+    let strings = Strings::of(lang);
+    let total_title = strings.kpi_total_title(range, metric_mode);
 
     let base_total = totals.value_for(metric_mode).max(1) as f64;
     let input_share = TokenFormatter::format_percent(totals.input_tokens as f64 / base_total);
     let output_share = TokenFormatter::format_percent(totals.output_tokens as f64 / base_total);
 
-    let total_value = TokenFormatter::format(totals.value_for(metric_mode), unit_mode, false);
-    let cache_value = TokenFormatter::format(totals.cache_read_tokens, unit_mode, false);
-    let input_value = TokenFormatter::format(totals.input_tokens, unit_mode, false);
-    let output_value = TokenFormatter::format(totals.output_tokens, unit_mode, false);
+    let total_value =
+        TokenFormatter::format_localized(totals.value_for(metric_mode), unit_mode, false, lang);
+    let cache_value =
+        TokenFormatter::format_localized(totals.cache_read_tokens, unit_mode, false, lang);
+    let input_value = TokenFormatter::format_localized(totals.input_tokens, unit_mode, false, lang);
+    let output_value =
+        TokenFormatter::format_localized(totals.output_tokens, unit_mode, false, lang);
 
-    let total_sub = format!(
-        "{} 会话 · {} 调用",
+    let total_sub = strings.kpi_convs_calls(
         totals.conversations,
-        format_with_commas(totals.calls)
+        &format_with_commas(totals.calls),
+        totals.calls,
     );
-    let hit_rate_text = format!("命中率 {}", TokenFormatter::format_percent(totals.cache_hit_rate()));
+    let hit_rate_text =
+        strings.kpi_hit_rate(&TokenFormatter::format_percent(totals.cache_hit_rate()));
 
     // Scale font slightly down for exact comma-formatted large numbers so they stay on 1 line
     let main_font_px = if total_value.len() > 11 { 14.5 } else { 18.0 };
@@ -93,7 +90,7 @@ pub fn render_kpi_cards(
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
-                                .child("缓存读取"),
+                                .child(strings.kpi_cache_read()),
                         )
                         .child(
                             div()
@@ -141,7 +138,7 @@ pub fn render_kpi_cards(
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
-                                .child("新增输入"),
+                                .child(strings.kpi_new_input()),
                         )
                         .child(
                             div()
@@ -157,7 +154,7 @@ pub fn render_kpi_cards(
                                 .text_size(px(10.5))
                                 .text_color(theme.text_secondary)
                                 .whitespace_nowrap()
-                                .child(format!("占 {input_share}")),
+                                .child(strings.kpi_share(&input_share)),
                         ),
                 )
                 .child(
@@ -167,7 +164,7 @@ pub fn render_kpi_cards(
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
-                                .child("模型输出"),
+                                .child(strings.kpi_model_output()),
                         )
                         .child(
                             div()
@@ -183,7 +180,7 @@ pub fn render_kpi_cards(
                                 .text_size(px(10.5))
                                 .text_color(theme.text_secondary)
                                 .whitespace_nowrap()
-                                .child(format!("占 {output_share}")),
+                                .child(strings.kpi_share(&output_share)),
                         ),
                 ),
         )

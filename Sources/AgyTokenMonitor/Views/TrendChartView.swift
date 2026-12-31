@@ -6,6 +6,7 @@ struct TrendChartView: View {
     let snapshot: UsageSnapshot
     let metricMode: MetricMode
     let unitMode: UnitMode
+    let language: ResolvedLanguage
     @Binding var chartMode: ChartMode
     @Binding var hoveredIndex: Int?
 
@@ -63,7 +64,7 @@ struct TrendChartView: View {
                     Button {
                         chartMode = mode
                     } label: {
-                        Text(mode.uiLabel)
+                        Text(mode.uiLabel(in: language))
                             .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? Color.white : Color.secondary)
                             .padding(.horizontal, 8)
@@ -87,23 +88,14 @@ struct TrendChartView: View {
     }
 
     private var chartTitle: String {
-        switch snapshot.range {
-        case .today:
-            return "今日按小时趋势 (\(snapshot.todayEndHourLabel))"
-        case .days7:
-            return "近 7 天消耗趋势"
-        case .days30:
-            return "近 30 天消耗趋势"
-        case .all:
-            return "全部历史消耗趋势"
-        }
+        L10n.chartTitle(range: snapshot.range, todayEndHourLabel: snapshot.todayEndHourLabel, in: language)
     }
 
     private var breakdownLegend: some View {
         HStack(spacing: 12) {
-            legendItem(color: cacheColor, label: "缓存读取")
-            legendItem(color: inputColor, label: "新增输入")
-            legendItem(color: outputColor, label: "输出")
+            legendItem(color: cacheColor, label: L10n.cacheRead(language))
+            legendItem(color: inputColor, label: L10n.newInput(language))
+            legendItem(color: outputColor, label: L10n.outputShort(language))
             Spacer()
         }
     }
@@ -120,7 +112,7 @@ struct TrendChartView: View {
     }
 
     private var emptyChartPlaceholder: some View {
-        Text("暂无趋势数据")
+        Text(L10n.emptyTrendData(language))
             .font(.system(size: 11.5))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
@@ -162,8 +154,8 @@ struct TrendChartView: View {
                 if isSinglePoint, let single = points.first {
                     let yVal = Double(single.value(for: metricMode))
                     PointMark(
-                        x: .value("索引", 0.0),
-                        y: .value("用量", yVal)
+                        x: .value("Index", 0.0),
+                        y: .value("Usage", yVal)
                     )
                     .foregroundStyle(totalLineStart)
                     .symbolSize(64)
@@ -172,8 +164,8 @@ struct TrendChartView: View {
                         let xVal = Double(idx)
                         let yVal = Double(point.value(for: metricMode))
                         AreaMark(
-                            x: .value("索引", xVal),
-                            y: .value("用量", yVal)
+                            x: .value("Index", xVal),
+                            y: .value("Usage", yVal)
                         )
                         .interpolationMethod(.catmullRom)
                         .foregroundStyle(
@@ -188,8 +180,8 @@ struct TrendChartView: View {
                         )
 
                         LineMark(
-                            x: .value("索引", xVal),
-                            y: .value("用量", yVal)
+                            x: .value("Index", xVal),
+                            y: .value("Usage", yVal)
                         )
                         .interpolationMethod(.catmullRom)
                         .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
@@ -206,38 +198,38 @@ struct TrendChartView: View {
                 ForEach(Array(points.enumerated()), id: \.element.id) { idx, point in
                     let xVal = Double(idx)
                     if isSinglePoint {
-                        PointMark(x: .value("索引", xVal), y: .value("用量", Double(point.cacheReadTokens)))
+                        PointMark(x: .value("Index", xVal), y: .value("Usage", Double(point.cacheReadTokens)))
                             .foregroundStyle(cacheColor)
                             .symbolSize(52)
-                        PointMark(x: .value("索引", xVal), y: .value("用量", Double(point.inputTokens)))
+                        PointMark(x: .value("Index", xVal), y: .value("Usage", Double(point.inputTokens)))
                             .foregroundStyle(inputColor)
                             .symbolSize(52)
-                        PointMark(x: .value("索引", xVal), y: .value("用量", Double(point.outputTokens)))
+                        PointMark(x: .value("Index", xVal), y: .value("Usage", Double(point.outputTokens)))
                             .foregroundStyle(outputColor)
                             .symbolSize(52)
                     } else {
                         LineMark(
-                            x: .value("索引", xVal),
-                            y: .value("用量", Double(point.cacheReadTokens)),
-                            series: .value("系列", "缓存读取")
+                            x: .value("Index", xVal),
+                            y: .value("Usage", Double(point.cacheReadTokens)),
+                            series: .value("Series", L10n.cacheRead(language))
                         )
                         .interpolationMethod(.catmullRom)
                         .lineStyle(StrokeStyle(lineWidth: 1.9, lineCap: .round))
                         .foregroundStyle(cacheColor)
 
                         LineMark(
-                            x: .value("索引", xVal),
-                            y: .value("用量", Double(point.inputTokens)),
-                            series: .value("系列", "新增输入")
+                            x: .value("Index", xVal),
+                            y: .value("Usage", Double(point.inputTokens)),
+                            series: .value("Series", L10n.newInput(language))
                         )
                         .interpolationMethod(.catmullRom)
                         .lineStyle(StrokeStyle(lineWidth: 1.9, lineCap: .round))
                         .foregroundStyle(inputColor)
 
                         LineMark(
-                            x: .value("索引", xVal),
-                            y: .value("用量", Double(point.outputTokens)),
-                            series: .value("系列", "输出")
+                            x: .value("Index", xVal),
+                            y: .value("Usage", Double(point.outputTokens)),
+                            series: .value("Series", L10n.outputShort(language))
                         )
                         .interpolationMethod(.catmullRom)
                         .lineStyle(StrokeStyle(lineWidth: 1.9, lineCap: .round))
@@ -249,32 +241,32 @@ struct TrendChartView: View {
             if let idx = hoveredIndex, points.indices.contains(idx) {
                 let xVal = Double(idx)
                 let point = points[idx]
-                RuleMark(x: .value("选中", xVal))
+                RuleMark(x: .value("Selected", xVal))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .foregroundStyle(Color.primary.opacity(0.35))
 
                 if chartMode == .total {
                     PointMark(
-                        x: .value("选中", xVal),
-                        y: .value("用量", Double(point.value(for: metricMode)))
+                        x: .value("Selected", xVal),
+                        y: .value("Usage", Double(point.value(for: metricMode)))
                     )
                     .foregroundStyle(Color.white)
                     .symbolSize(64)
 
                     PointMark(
-                        x: .value("选中", xVal),
-                        y: .value("用量", Double(point.value(for: metricMode)))
+                        x: .value("Selected", xVal),
+                        y: .value("Usage", Double(point.value(for: metricMode)))
                     )
                     .foregroundStyle(totalLineStart)
                     .symbolSize(34)
                 } else {
-                    PointMark(x: .value("选中", xVal), y: .value("用量", Double(point.cacheReadTokens)))
+                    PointMark(x: .value("Selected", xVal), y: .value("Usage", Double(point.cacheReadTokens)))
                         .foregroundStyle(cacheColor)
                         .symbolSize(40)
-                    PointMark(x: .value("选中", xVal), y: .value("用量", Double(point.inputTokens)))
+                    PointMark(x: .value("Selected", xVal), y: .value("Usage", Double(point.inputTokens)))
                         .foregroundStyle(inputColor)
                         .symbolSize(40)
-                    PointMark(x: .value("选中", xVal), y: .value("用量", Double(point.outputTokens)))
+                    PointMark(x: .value("Selected", xVal), y: .value("Usage", Double(point.outputTokens)))
                         .foregroundStyle(outputColor)
                         .symbolSize(40)
                 }
@@ -303,7 +295,7 @@ struct TrendChartView: View {
                     .foregroundStyle(Color.primary.opacity(0.1))
                 if let raw = value.as(Double.self) {
                     AxisValueLabel {
-                        Text(TokenFormatter.format(Int64(max(0, raw.rounded())), unit: unitMode, compact: true))
+                        Text(TokenFormatter.format(Int64(max(0, raw.rounded())), unit: unitMode, compact: true, language: language))
                             .font(.system(size: 9, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -367,7 +359,7 @@ struct TrendChartView: View {
     }
 
     private func clampedTooltipX(targetX: CGFloat, containerWidth: CGFloat) -> CGFloat {
-        let halfTooltipWidth: CGFloat = 86
+        let halfTooltipWidth: CGFloat = 90
         let minX = halfTooltipWidth + 4
         let maxX = max(minX, containerWidth - halfTooltipWidth - 4)
         // Prefer placing tooltip slightly away from pointer edge when near sides
@@ -381,7 +373,7 @@ struct TrendChartView: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .monospacedDigit()
                 Spacer(minLength: 8)
-                Text("\(point.calls) 调用")
+                Text(L10n.callsCount(point.calls, in: language))
                     .font(.system(size: 9.5))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -391,29 +383,29 @@ struct TrendChartView: View {
 
             tooltipRow(
                 dotColor: totalLineStart,
-                title: metricMode == .withCache ? "总计" : "净消耗",
-                value: TokenFormatter.format(point.value(for: metricMode), unit: unitMode, compact: true),
+                title: L10n.tooltipPrimaryLabel(metricMode: metricMode, in: language),
+                value: TokenFormatter.format(point.value(for: metricMode), unit: unitMode, compact: true, language: language),
                 bold: true
             )
             tooltipRow(
                 dotColor: cacheColor,
-                title: "缓存读取",
-                value: TokenFormatter.format(point.cacheReadTokens, unit: unitMode, compact: true)
+                title: L10n.cacheRead(language),
+                value: TokenFormatter.format(point.cacheReadTokens, unit: unitMode, compact: true, language: language)
             )
             tooltipRow(
                 dotColor: inputColor,
-                title: "新增输入",
-                value: TokenFormatter.format(point.inputTokens, unit: unitMode, compact: true)
+                title: L10n.newInput(language),
+                value: TokenFormatter.format(point.inputTokens, unit: unitMode, compact: true, language: language)
             )
             tooltipRow(
                 dotColor: outputColor,
-                title: "输出",
-                value: TokenFormatter.format(point.outputTokens, unit: unitMode, compact: true)
+                title: L10n.outputShort(language),
+                value: TokenFormatter.format(point.outputTokens, unit: unitMode, compact: true, language: language)
             )
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .frame(width: 168)
+        .frame(width: 176)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)

@@ -1,5 +1,32 @@
 import Foundation
 
+public enum ResolvedLanguage: String, Sendable, Equatable {
+    case zhHans
+    case en
+}
+
+public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
+    case system = "auto"
+    case zhHans = "zh-CN"
+    case en = "en-US"
+
+    public var id: String { rawValue }
+
+    public func resolved(preferredLanguages: [String] = Locale.preferredLanguages) -> ResolvedLanguage {
+        switch self {
+        case .zhHans:
+            return .zhHans
+        case .en:
+            return .en
+        case .system:
+            if let first = preferredLanguages.first?.lowercased(), first.hasPrefix("zh") {
+                return .zhHans
+            }
+            return .en
+        }
+    }
+}
+
 public enum TimeRange: String, CaseIterable, Identifiable, Sendable {
     case today = "今日"
     case days7 = "7天"
@@ -182,6 +209,10 @@ public struct ModelStat: Identifiable, Sendable, Equatable {
         case .netOnly: return netTotal
         }
     }
+
+    public func localizedDisplayName(in language: ResolvedLanguage) -> String {
+        ModelNameMapper.displayName(for: id, language: language)
+    }
 }
 
 public struct UsageSnapshot: Sendable, Equatable {
@@ -273,10 +304,10 @@ public enum ModelNameMapper {
         "high", "medium", "low", "fast", "thinking", "preview", "exp", "latest"
     ]
 
-    public static func displayName(for raw: String) -> String {
+    public static func displayName(for raw: String, language: ResolvedLanguage = .zhHans) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.lowercased() == "unknown" {
-            return "未标记模型"
+            return language == .zhHans ? "未标记模型" : "Unlabeled Model"
         }
 
         let lower = trimmed.lowercased()
@@ -314,15 +345,26 @@ public enum ModelNameMapper {
 }
 
 public enum TokenFormatter {
-    public static func format(_ count: Int64, unit: UnitMode, compact: Bool = false) -> String {
+    public static func format(
+        _ count: Int64,
+        unit: UnitMode,
+        compact: Bool = false,
+        language: ResolvedLanguage = .zhHans
+    ) -> String {
         let isNegative = count < 0
         let absCount = isNegative ? (count == Int64.min ? Int64.max : -count) : count
         let prefix = isNegative ? "-" : ""
 
         switch unit {
         case .yi:
-            let val = Double(absCount) / 100_000_000.0
-            return prefix + String(format: "%.2f亿", val)
+            switch language {
+            case .zhHans:
+                let val = Double(absCount) / 100_000_000.0
+                return prefix + String(format: "%.2f亿", val)
+            case .en:
+                let val = Double(absCount) / 1_000_000_000.0
+                return prefix + String(format: "%.2fB", val)
+            }
 
         case .million:
             let val = Double(absCount) / 1_000_000.0
@@ -338,21 +380,41 @@ public enum TokenFormatter {
             return prefix + formatWithCommas(absCount)
 
         case .auto:
-            if absCount >= 100_000_000 {
-                let val = Double(absCount) / 100_000_000.0
-                return prefix + String(format: "%.2f亿", val)
-            } else if absCount >= 1_000_000 {
-                let val = Double(absCount) / 1_000_000.0
-                if val >= 100.0 {
-                    return prefix + String(format: "%.1fM", val)
+            switch language {
+            case .zhHans:
+                if absCount >= 100_000_000 {
+                    let val = Double(absCount) / 100_000_000.0
+                    return prefix + String(format: "%.2f亿", val)
+                } else if absCount >= 1_000_000 {
+                    let val = Double(absCount) / 1_000_000.0
+                    if val >= 100.0 {
+                        return prefix + String(format: "%.1fM", val)
+                    } else {
+                        return prefix + String(format: "%.2fM", val)
+                    }
+                } else if absCount >= 1_000 {
+                    let val = Double(absCount) / 1_000.0
+                    return prefix + String(format: compact ? "%.0fK" : "%.1fK", val)
                 } else {
-                    return prefix + String(format: "%.2fM", val)
+                    return prefix + "\(absCount)"
                 }
-            } else if absCount >= 1_000 {
-                let val = Double(absCount) / 1_000.0
-                return prefix + String(format: compact ? "%.0fK" : "%.1fK", val)
-            } else {
-                return prefix + "\(absCount)"
+            case .en:
+                if absCount >= 1_000_000_000 {
+                    let val = Double(absCount) / 1_000_000_000.0
+                    return prefix + String(format: "%.2fB", val)
+                } else if absCount >= 1_000_000 {
+                    let val = Double(absCount) / 1_000_000.0
+                    if val >= 100.0 {
+                        return prefix + String(format: "%.1fM", val)
+                    } else {
+                        return prefix + String(format: "%.2fM", val)
+                    }
+                } else if absCount >= 1_000 {
+                    let val = Double(absCount) / 1_000.0
+                    return prefix + String(format: compact ? "%.0fK" : "%.1fK", val)
+                } else {
+                    return prefix + "\(absCount)"
+                }
             }
         }
     }

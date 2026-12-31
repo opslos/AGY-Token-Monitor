@@ -1,10 +1,11 @@
 [package]
 name = "agy-platform"
-version = "0.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Windows platform integration crate for AGY Token Monitor"
 
 [dependencies]
+agy-core = { path = "../agy-core" }
 crossbeam-channel = "0.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -13,6 +14,7 @@ thiserror = "2.0"
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",

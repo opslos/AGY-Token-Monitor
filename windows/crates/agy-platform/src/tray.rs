@@ -1,9 +1,52 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use agy_core::ResolvedLanguage;
 use crossbeam_channel::{unbounded, Receiver};
 
 use crate::error::PlatformResult;
+
+/// Localized strings for the native Windows system tray context menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayMenuLabels {
+    pub toggle_capsule: String,
+    pub refresh: String,
+    pub open_settings: String,
+    pub quit: String,
+}
+
+impl TrayMenuLabels {
+    pub fn for_language(lang: ResolvedLanguage) -> Self {
+        match lang {
+            ResolvedLanguage::ZhCn => Self {
+                toggle_capsule: "显示/隐藏悬浮胶囊".to_string(),
+                refresh: "立即刷新".to_string(),
+                open_settings: "偏好设置…".to_string(),
+                quit: "退出 AGY Token 监控".to_string(),
+            },
+            ResolvedLanguage::EnUs => Self {
+                toggle_capsule: "Show/Hide Floating Capsule".to_string(),
+                refresh: "Refresh Now".to_string(),
+                open_settings: "Preferences…".to_string(),
+                quit: "Quit AGY Token Monitor".to_string(),
+            },
+        }
+    }
+}
+
+impl Default for TrayMenuLabels {
+    fn default() -> Self {
+        Self::for_language(ResolvedLanguage::ZhCn)
+    }
+}
+
+/// Default tray tooltip text for a given [`ResolvedLanguage`].
+pub fn default_tray_tooltip(lang: ResolvedLanguage) -> &'static str {
+    match lang {
+        ResolvedLanguage::ZhCn => "AGY Token 监控",
+        ResolvedLanguage::EnUs => "AGY Token Monitor",
+    }
+}
 
 /// Events emitted by the Windows system tray icon and its native right-click menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,18 +149,26 @@ pub type TrayEventCallback = Box<dyn Fn(TrayEvent) + Send + Sync + 'static>;
 pub struct TrayConfig {
     pub initial_tooltip: String,
     pub capsule_visible: bool,
+    pub language: ResolvedLanguage,
     pub icon: RgbaIcon,
     pub on_event: Option<TrayEventCallback>,
 }
 
-impl Default for TrayConfig {
-    fn default() -> Self {
+impl TrayConfig {
+    pub fn for_language(language: ResolvedLanguage) -> Self {
         Self {
-            initial_tooltip: "AGY Token 监控".to_string(),
+            initial_tooltip: default_tray_tooltip(language).to_string(),
             capsule_visible: true,
+            language,
             icon: RgbaIcon::generate_default(32),
             on_event: None,
         }
+    }
+}
+
+impl Default for TrayConfig {
+    fn default() -> Self {
+        Self::for_language(ResolvedLanguage::ZhCn)
     }
 }
 
@@ -130,6 +181,8 @@ impl Default for TrayConfig {
 pub struct SystemTrayManager {
     receiver: Receiver<TrayEvent>,
     tooltip_state: Arc<Mutex<String>>,
+    menu_labels: Arc<Mutex<TrayMenuLabels>>,
+    language: Arc<Mutex<ResolvedLanguage>>,
     capsule_visible: Arc<AtomicBool>,
     #[cfg(windows)]
     hwnd: isize,
@@ -156,6 +209,8 @@ impl SystemTrayManager {
     pub fn start(config: TrayConfig) -> PlatformResult<Self> {
         let (tx, rx) = unbounded::<TrayEvent>();
         let tooltip_state = Arc::new(Mutex::new(config.initial_tooltip));
+        let menu_labels = Arc::new(Mutex::new(TrayMenuLabels::for_language(config.language)));
+        let language = Arc::new(Mutex::new(config.language));
         let capsule_visible = Arc::new(AtomicBool::new(config.capsule_visible));
 
         #[cfg(windows)]
@@ -163,6 +218,8 @@ impl SystemTrayManager {
             let (hwnd, thread) = win_impl::spawn_tray_thread(
                 tx,
                 Arc::clone(&tooltip_state),
+                Arc::clone(&menu_labels),
+                Arc::clone(&language),
                 Arc::clone(&capsule_visible),
                 config.icon,
                 config.on_event,
@@ -170,6 +227,8 @@ impl SystemTrayManager {
             Ok(Self {
                 receiver: rx,
                 tooltip_state,
+                menu_labels,
+                language,
                 capsule_visible,
                 hwnd,
                 thread: Some(thread),
@@ -182,6 +241,8 @@ impl SystemTrayManager {
             Ok(Self {
                 receiver: rx,
                 tooltip_state,
+                menu_labels,
+                language,
                 capsule_visible,
             })
         }
@@ -222,7 +283,7 @@ impl SystemTrayManager {
         Ok(())
     }
 
-    /// Updates the checked state shown next to `显示/隐藏悬浮胶囊` in the right-click context menu.
+    /// Updates the checked state shown next to the floating capsule menu item.
     pub fn set_capsule_visible(&self, visible: bool) {
         self.capsule_visible.store(visible, Ordering::Relaxed);
     }
@@ -230,6 +291,39 @@ impl SystemTrayManager {
     /// Returns whether the capsule visibility flag is currently set to `true`.
     pub fn is_capsule_visible(&self) -> bool {
         self.capsule_visible.load(Ordering::Relaxed)
+    }
+
+    /// Dynamically updates the tray context menu language without restarting the tray icon.
+    pub fn set_language(&self, lang: ResolvedLanguage) {
+        if let Ok(mut guard) = self.language.lock() {
+            *guard = lang;
+        }
+        if let Ok(mut guard) = self.menu_labels.lock() {
+            *guard = TrayMenuLabels::for_language(lang);
+        }
+    }
+
+    /// Returns the currently configured tray language.
+    pub fn language(&self) -> ResolvedLanguage {
+        self.language
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(ResolvedLanguage::ZhCn)
+    }
+
+    /// Dynamically updates custom context menu labels without restarting the tray icon.
+    pub fn set_menu_labels(&self, labels: TrayMenuLabels) {
+        if let Ok(mut guard) = self.menu_labels.lock() {
+            *guard = labels;
+        }
+    }
+
+    /// Returns a snapshot of the current context menu labels.
+    pub fn menu_labels(&self) -> TrayMenuLabels {
+        self.menu_labels
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -308,7 +402,11 @@ mod win_impl {
         WS_OVERLAPPED,
     };
 
-    use super::{encode_utf16_fixed, RgbaIcon, TrayEvent, TrayEventCallback};
+    use agy_core::ResolvedLanguage;
+    use super::{
+        default_tray_tooltip, encode_utf16_fixed, RgbaIcon, TrayEvent, TrayEventCallback,
+        TrayMenuLabels,
+    };
     use crate::error::{PlatformError, PlatformResult};
 
     pub(super) const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -327,6 +425,8 @@ mod win_impl {
         tx: Sender<TrayEvent>,
         on_event: Option<TrayEventCallback>,
         tooltip_state: Arc<Mutex<String>>,
+        menu_labels: Arc<Mutex<TrayMenuLabels>>,
+        language: Arc<Mutex<ResolvedLanguage>>,
         capsule_visible: Arc<AtomicBool>,
         hicon: HICON,
         taskbar_created_msg: u32,
@@ -341,12 +441,21 @@ mod win_impl {
             let _ = self.tx.send(event);
         }
 
+        fn fallback_tooltip(&self) -> String {
+            let lang = self
+                .language
+                .lock()
+                .map(|g| *g)
+                .unwrap_or(ResolvedLanguage::ZhCn);
+            default_tray_tooltip(lang).to_string()
+        }
+
         fn build_nid(&self, hwnd: HWND) -> NOTIFYICONDATAW {
             let tip_text = self
                 .tooltip_state
                 .lock()
                 .map(|g| g.clone())
-                .unwrap_or_else(|_| "AGY Token 监控".to_string());
+                .unwrap_or_else(|_| self.fallback_tooltip());
             NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
@@ -374,7 +483,7 @@ mod win_impl {
                 .tooltip_state
                 .lock()
                 .map(|g| g.clone())
-                .unwrap_or_else(|_| "AGY Token 监控".to_string());
+                .unwrap_or_else(|_| self.fallback_tooltip());
             let nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
@@ -418,6 +527,8 @@ mod win_impl {
     pub(super) fn spawn_tray_thread(
         tx: Sender<TrayEvent>,
         tooltip_state: Arc<Mutex<String>>,
+        menu_labels: Arc<Mutex<TrayMenuLabels>>,
+        language: Arc<Mutex<ResolvedLanguage>>,
         capsule_visible: Arc<AtomicBool>,
         icon: RgbaIcon,
         on_event: Option<TrayEventCallback>,
@@ -470,6 +581,8 @@ mod win_impl {
                     tx,
                     on_event,
                     tooltip_state,
+                    menu_labels,
+                    language,
                     capsule_visible,
                     hicon,
                     taskbar_created_msg,
@@ -638,10 +751,16 @@ mod win_impl {
                 MF_UNCHECKED
             };
 
-        let toggle_w = to_wide_null("显示/隐藏悬浮胶囊");
-        let refresh_w = to_wide_null("立即刷新");
-        let settings_w = to_wide_null("偏好设置…");
-        let quit_w = to_wide_null("退出 AGY Token 监控");
+        let labels = state
+            .menu_labels
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+
+        let toggle_w = to_wide_null(&labels.toggle_capsule);
+        let refresh_w = to_wide_null(&labels.refresh);
+        let settings_w = to_wide_null(&labels.open_settings);
+        let quit_w = to_wide_null(&labels.quit);
 
         let _ = AppendMenuW(
             hmenu,

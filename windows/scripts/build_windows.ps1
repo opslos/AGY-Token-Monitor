@@ -3,7 +3,7 @@
     Build and package AGY Token Monitor for Windows (x64).
 .DESCRIPTION
     Compiles the Rust + GPUI release binary (windows subsystem, no console window),
-    stages a portable directory, and creates dist/AgyTokenMonitor-1.0.0-windows-x64.zip.
+    stages a portable directory, and creates dist/AgyTokenMonitor-1.2.0-windows-x64.zip.
 .PARAMETER SkipTests
     Skip running `cargo test` before building the release binary.
 .PARAMETER Offline
@@ -23,7 +23,7 @@ $WindowsDir = Split-Path -Parent $ScriptDir
 $ProjectRoot = Split-Path -Parent $WindowsDir
 $ManifestPath = Join-Path $WindowsDir "Cargo.toml"
 $AppName = "AgyTokenMonitor"
-$Version = "1.0.0"
+$Version = "1.2.0"
 
 function Ensure-MsvcEnvironment {
     if (Get-Command link.exe -ErrorAction SilentlyContinue) {

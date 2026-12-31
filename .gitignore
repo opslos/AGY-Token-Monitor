@@ -6,6 +6,7 @@
 xcuserdata/
 dist/*.app/
 dist/*-windows-*/
+dist/*.zip
 windows/target/
 *.sqlite
 *.sqlite-wal

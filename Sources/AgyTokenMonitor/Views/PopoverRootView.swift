@@ -6,6 +6,10 @@ struct PopoverRootView: View {
     @ObservedObject var preferences: AppPreferences
     @Environment(\.colorScheme) private var colorScheme
 
+    private var lang: ResolvedLanguage {
+        preferences.resolvedLanguage
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             Group {
@@ -60,13 +64,15 @@ struct PopoverRootView: View {
                             totals: snapshot.totals,
                             range: snapshot.range,
                             metricMode: preferences.metricMode,
-                            unitMode: preferences.unitMode
+                            unitMode: preferences.unitMode,
+                            language: lang
                         )
 
                         TrendChartView(
                             snapshot: snapshot,
                             metricMode: preferences.metricMode,
                             unitMode: preferences.unitMode,
+                            language: lang,
                             chartMode: $preferences.chartMode,
                             hoveredIndex: $viewModel.hoveredTrendIndex
                         )
@@ -75,7 +81,8 @@ struct PopoverRootView: View {
                             models: snapshot.models,
                             range: snapshot.range,
                             metricMode: preferences.metricMode,
-                            unitMode: preferences.unitMode
+                            unitMode: preferences.unitMode,
+                            language: lang
                         )
                     } else {
                         loadingPlaceholder
@@ -104,11 +111,11 @@ struct PopoverRootView: View {
                             .fill(Color.green)
                             .frame(width: 7, height: 7)
                             .shadow(color: Color.green.opacity(0.6), radius: 3)
-                        Text("AGY Token 监控")
+                        Text(L10n.appTitle(lang))
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.primary)
                     }
-                    Text("实时监听")
+                    Text(L10n.liveMonitoring(lang))
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.green.opacity(colorScheme == .dark ? 0.9 : 0.78))
                         .padding(.leading, 13)
@@ -136,7 +143,7 @@ struct PopoverRootView: View {
                 Button {
                     preferences.timeRange = range
                 } label: {
-                    Text(range.uiLabel)
+                    Text(range.uiLabel(in: lang))
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? Color.white : Color.secondary)
                         .padding(.horizontal, 9)
@@ -169,7 +176,7 @@ struct PopoverRootView: View {
                 Button {
                     preferences.metricMode = mode
                 } label: {
-                    Text(mode.uiShortLabel)
+                    Text(mode.uiShortLabel(in: lang))
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? Color.white : Color.secondary)
                         .padding(.horizontal, 9)
@@ -202,7 +209,7 @@ struct PopoverRootView: View {
                     preferences.unitMode = mode
                 } label: {
                     HStack {
-                        Text(mode.uiLabel)
+                        Text(mode.uiLabel(in: lang))
                         if preferences.unitMode == mode {
                             Image(systemName: "checkmark")
                         }
@@ -211,7 +218,7 @@ struct PopoverRootView: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text("单位: \(preferences.unitMode.uiLabel)")
+                Text(L10n.unitPrefix(preferences.unitMode.uiLabel(in: lang), in: lang))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.primary)
                 Image(systemName: "chevron.up.chevron.down")
@@ -239,7 +246,7 @@ struct PopoverRootView: View {
         VStack(spacing: 10) {
             ProgressView()
                 .controlSize(.small)
-            Text("正在加载本地用量统计…")
+            Text(L10n.loadingStats(lang))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }
@@ -252,7 +259,7 @@ struct PopoverRootView: View {
     private var footerBar: some View {
         HStack(spacing: 10) {
             Toggle(isOn: $preferences.launchAtLogin) {
-                Text("开机自启")
+                Text(L10n.launchAtLoginShort(lang))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -264,7 +271,7 @@ struct PopoverRootView: View {
             HStack(spacing: 6) {
                 footerIconButton(
                     systemName: "arrow.clockwise",
-                    help: "立即刷新",
+                    help: L10n.menuRefresh(lang),
                     isDisabled: viewModel.isSyncing
                 ) {
                     viewModel.triggerManualRefresh()
@@ -272,21 +279,21 @@ struct PopoverRootView: View {
 
                 footerIconButton(
                     systemName: "doc.text",
-                    help: "导出当前范围 CSV"
+                    help: L10n.helpExportCSV(lang)
                 ) {
                     viewModel.exportCSV()
                 }
 
                 footerIconButton(
                     systemName: "gearshape",
-                    help: "偏好设置"
+                    help: L10n.preferencesTitle(lang)
                 ) {
                     viewModel.currentPage = .settings
                 }
 
                 footerIconButton(
                     systemName: "power",
-                    help: "退出 AGY Token 监控",
+                    help: L10n.menuQuit(lang),
                     tint: .secondary
                 ) {
                     viewModel.quitApp()

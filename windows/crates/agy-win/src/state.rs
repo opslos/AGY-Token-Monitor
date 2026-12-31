@@ -1,8 +1,10 @@
 use agy_core::{
-    ChartMode, MenuBarDisplayMode, MenuBarScope, MenuBarSummary, MetricMode, TimeRange,
-    TokenFormatter, UnitMode, UsageSnapshot,
+    AppLanguage, ChartMode, MenuBarDisplayMode, MenuBarScope, MenuBarSummary, MetricMode,
+    ResolvedLanguage, TimeRange, TokenFormatter, UnitMode, UsageSnapshot,
 };
 use gpui::{Context, Window};
+
+use crate::i18n::Strings;
 
 /// Active page inside the 420x570 popover panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +30,9 @@ pub struct AppState {
     pub capsule_position: Option<(f32, f32)>,
     pub launch_at_login: bool,
     pub launch_at_login_note: Option<String>,
+    pub language: AppLanguage,
+    pub language_cli_override: Option<AppLanguage>,
+    pub system_language: ResolvedLanguage,
 
     pub current_page: PopoverPage,
     pub summary: Option<MenuBarSummary>,
@@ -55,7 +60,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(brain_root_display_path: String) -> Self {
+    pub fn new(brain_root_display_path: String, system_language: ResolvedLanguage) -> Self {
         Self {
             time_range: TimeRange::Days7,
             metric_mode: MetricMode::WithCache,
@@ -67,6 +72,9 @@ impl AppState {
             capsule_position: None,
             launch_at_login: false,
             launch_at_login_note: None,
+            language: AppLanguage::Auto,
+            language_cli_override: None,
+            system_language,
             current_page: PopoverPage::Dashboard,
             summary: None,
             snapshot: None,
@@ -91,11 +99,24 @@ impl AppState {
         }
     }
 
+    pub fn effective_language(&self) -> AppLanguage {
+        self.language_cli_override.unwrap_or(self.language)
+    }
+
+    pub fn resolved_language(&self) -> ResolvedLanguage {
+        self.effective_language().resolve(self.system_language)
+    }
+
     pub fn capsule_text(&self) -> String {
         let Some(summary) = &self.summary else {
             return "--".to_string();
         };
-        summary.format_display_text(self.capsule_scope, self.capsule_display_mode, self.unit_mode)
+        summary.format_display_text_localized(
+            self.capsule_scope,
+            self.capsule_display_mode,
+            self.unit_mode,
+            self.resolved_language(),
+        )
     }
 
     pub fn desired_capsule_width(&self) -> f32 {
@@ -113,13 +134,15 @@ impl AppState {
     }
 
     pub fn tray_tooltip(&self) -> String {
+        let lang = self.resolved_language();
+        let strings = Strings::of(lang);
         let Some(summary) = &self.summary else {
-            return "AGY Token 监控".to_string();
+            return strings.app_title().to_string();
         };
-        let today = TokenFormatter::format(summary.today_with_cache, self.unit_mode, true);
-        let today_net = TokenFormatter::format(summary.today_net, self.unit_mode, true);
-        let days7 = TokenFormatter::format(summary.days7_with_cache, self.unit_mode, true);
-        format!("AGY Token 监控\n今日: {today} (净 {today_net})\n近7天: {days7}")
+        let today = TokenFormatter::format_localized(summary.today_with_cache, self.unit_mode, true, lang);
+        let today_net = TokenFormatter::format_localized(summary.today_net, self.unit_mode, true, lang);
+        let days7 = TokenFormatter::format_localized(summary.days7_with_cache, self.unit_mode, true, lang);
+        strings.tray_tooltip_summary(&today, &today_net, &days7)
     }
 
     pub fn show_toast(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
@@ -212,6 +235,16 @@ impl AppState {
             cb(enabled, cx);
             self.on_toggle_capsule = Some(cb);
         }
+    }
+
+    pub fn set_language(&mut self, language: AppLanguage, cx: &mut Context<Self>) {
+        if self.language == language && self.language_cli_override.is_none() {
+            return;
+        }
+        self.language = language;
+        self.language_cli_override = None;
+        cx.notify();
+        self.fire_preferences_changed(cx);
     }
 
     pub fn set_launch_at_login(&mut self, enabled: bool, cx: &mut Context<Self>) {

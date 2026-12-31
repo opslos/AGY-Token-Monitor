@@ -1,0 +1,34 @@
+name: macOS Build & Test
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Package.swift'
+      - 'Resources/**'
+      - 'scripts/**'
+      - '.github/workflows/macos-ci.yml'
+  pull_request:
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Package.swift'
+      - 'Resources/**'
+      - 'scripts/**'
+      - '.github/workflows/macos-ci.yml'
+
+jobs:
+  build-and-test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Swift unit tests
+        run: swift test
+
+      - name: Build macOS app bundle
+        run: |
+          chmod +x scripts/build_app.sh
+          ./scripts/build_app.sh

@@ -1,6 +1,6 @@
 use crate::models::{
-    MenuBarSummary, MetricMode, ModelNameMapper, ModelStat, TimeRange, TokenTotals, TrendPoint,
-    UsageSnapshot,
+    MenuBarSummary, MetricMode, ModelNameMapper, ModelStat, ResolvedLanguage, TimeRange,
+    TokenTotals, TrendPoint, UsageSnapshot,
 };
 use crate::scanner::{FileState, ScanBatch, UsageDelta};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
@@ -351,7 +351,16 @@ impl SQLiteStore {
 
     /// Exports CSV matching macOS `SQLiteStore.exportCSV` (no BOM prefix).
     pub fn export_csv(&self, range: TimeRange, metric_mode: MetricMode) -> String {
-        self.export_csv_at(range, metric_mode, Local::now())
+        self.export_csv_at_localized(range, metric_mode, Local::now(), ResolvedLanguage::ZhCn)
+    }
+
+    pub fn export_csv_localized(
+        &self,
+        range: TimeRange,
+        metric_mode: MetricMode,
+        lang: ResolvedLanguage,
+    ) -> String {
+        self.export_csv_at_localized(range, metric_mode, Local::now(), lang)
     }
 
     pub fn export_csv_at(
@@ -360,12 +369,29 @@ impl SQLiteStore {
         metric_mode: MetricMode,
         now: DateTime<Local>,
     ) -> String {
+        self.export_csv_at_localized(range, metric_mode, now, ResolvedLanguage::ZhCn)
+    }
+
+    pub fn export_csv_at_localized(
+        &self,
+        range: TimeRange,
+        metric_mode: MetricMode,
+        now: DateTime<Local>,
+        lang: ResolvedLanguage,
+    ) -> String {
         let snapshot = self.fetch_snapshot_at(range, now);
         let mut lines = Vec::with_capacity(snapshot.trend.len() + 1);
-        lines.push(format!(
-            "时间,调用次数,新增输入,缓存读取,模型输出,净消耗,含缓存总计,当前口径({})",
-            metric_mode.label()
-        ));
+        let header = match lang {
+            ResolvedLanguage::ZhCn => format!(
+                "时间,调用次数,新增输入,缓存读取,模型输出,净消耗,含缓存总计,当前口径({})",
+                metric_mode.label_for(ResolvedLanguage::ZhCn)
+            ),
+            ResolvedLanguage::EnUs => format!(
+                "Time,Calls,New Input,Cache Read,Output,Net Total,Total (w/ Cache),Active Metric ({})",
+                metric_mode.label_for(ResolvedLanguage::EnUs)
+            ),
+        };
+        lines.push(header);
         for point in &snapshot.trend {
             lines.push(format!(
                 "{},{},{},{},{},{},{},{}",
@@ -386,7 +412,21 @@ impl SQLiteStore {
 
     /// Exports CSV prefixed with UTF-8 BOM (`\u{FEFF}`) so Chinese headers render cleanly in Excel.
     pub fn export_csv_with_bom(&self, range: TimeRange, metric_mode: MetricMode) -> String {
-        self.export_csv_with_bom_at(range, metric_mode, Local::now())
+        self.export_csv_with_bom_at_localized(
+            range,
+            metric_mode,
+            Local::now(),
+            ResolvedLanguage::ZhCn,
+        )
+    }
+
+    pub fn export_csv_with_bom_localized(
+        &self,
+        range: TimeRange,
+        metric_mode: MetricMode,
+        lang: ResolvedLanguage,
+    ) -> String {
+        self.export_csv_with_bom_at_localized(range, metric_mode, Local::now(), lang)
     }
 
     pub fn export_csv_with_bom_at(
@@ -395,7 +435,17 @@ impl SQLiteStore {
         metric_mode: MetricMode,
         now: DateTime<Local>,
     ) -> String {
-        let csv = self.export_csv_at(range, metric_mode, now);
+        self.export_csv_with_bom_at_localized(range, metric_mode, now, ResolvedLanguage::ZhCn)
+    }
+
+    pub fn export_csv_with_bom_at_localized(
+        &self,
+        range: TimeRange,
+        metric_mode: MetricMode,
+        now: DateTime<Local>,
+        lang: ResolvedLanguage,
+    ) -> String {
+        let csv = self.export_csv_at_localized(range, metric_mode, now, lang);
         let mut out = String::with_capacity(csv.len() + 3);
         out.push('\u{FEFF}');
         out.push_str(&csv);

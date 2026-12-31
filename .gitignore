@@ -5,6 +5,8 @@
 *.xcworkspace
 xcuserdata/
 dist/*.app/
+dist/*-windows-*/
+windows/target/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

@@ -1,0 +1,43 @@
+{
+  "description": "Golden cross-platform fixture shared between macOS Swift and Windows Rust agy-core",
+  "calls": 4,
+  "conversations": 1,
+  "input_tokens": 5500,
+  "cache_read_tokens": 65000,
+  "output_tokens": 1600,
+  "total_with_cache": 72100,
+  "net_total": 7100,
+  "cache_hit_rate": 0.9219858156028369,
+  "models": [
+    {
+      "id": "gemini-4-carbon-high",
+      "display_name": "Gemini 4 Carbon (High)",
+      "calls": 1,
+      "input_tokens": 2500,
+      "cache_read_tokens": 37500,
+      "output_tokens": 750,
+      "total_with_cache": 40750,
+      "net_total": 3250
+    },
+    {
+      "id": "gemini-4-neon-high",
+      "display_name": "Gemini 4 Neon (High)",
+      "calls": 2,
+      "input_tokens": 2500,
+      "cache_read_tokens": 27500,
+      "output_tokens": 750,
+      "total_with_cache": 30750,
+      "net_total": 3250
+    },
+    {
+      "id": "unknown",
+      "display_name": "未标记模型",
+      "calls": 1,
+      "input_tokens": 500,
+      "cache_read_tokens": 0,
+      "output_tokens": 100,
+      "total_with_cache": 600,
+      "net_total": 600
+    }
+  ]
+}

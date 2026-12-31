@@ -1,0 +1,12 @@
+[package]
+name = "agy-win"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+agy-core = { path = "../agy-core" }
+agy-platform = { path = "../agy-platform" }
+futures = "0.3"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+raw-window-handle = "0.6"

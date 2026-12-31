@@ -1,0 +1,79 @@
+name: Publish Dual-Platform Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify release archives exist
+        run: |
+          ls -lh dist/*.zip
+          test -f dist/AgyTokenMonitor-1.0.0-macOS-arm64.zip
+          test -f dist/AgyTokenMonitor-1.0.0-windows-x64.zip
+
+      - name: Publish GitHub Release (macOS + Windows)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+
+          python3 - <<'PY'
+          import textwrap
+          notes = textwrap.dedent("""\
+          ## AGY Token Monitor — macOS & Windows 双平台发布
+
+          本次发布正式新增 **Windows (x64) 原生 Rust + GPUI 客户端**，与原有 **macOS (Apple Silicon) 原生 Swift 客户端** 同步提供下载。
+
+          ### 下载包说明
+          - **macOS (Apple Silicon, macOS 14+)**: `AgyTokenMonitor-1.0.0-macOS-arm64.zip`
+            - 原生 SwiftUI + AppKit + Swift Charts 状态栏应用（零第三方依赖、~15 MB 后台待机内存）
+            - 解压后将 `AgyTokenMonitor.app` 拖入 `/Applications`（首次运行若触发未公证提示，右键点击「打开」即可）
+          - **Windows (x64, Windows 10/11)**: `AgyTokenMonitor-1.0.0-windows-x64.zip`
+            - 原生 Rust + GPUI (D3D11) + Win32 客户端
+            - **方案 B 增强体验**：系统托盘图标（右键菜单 + 动态 Tooltip）+ 可选置顶桌面悬浮小胶囊（极简 / 净消耗 / 双指标，不进任务栏、不抢焦点、可拖动记忆位置）+ 420×570 统计面板
+            - 解压后直接双击 `AgyTokenMonitor.exe` 即可运行（首次运行若出现 SmartScreen 提示，点击「更多信息」→「仍要运行」）
+
+          ### 核心特性（双端口径一致）
+          - 64KB 流式增量解析 `transcript.jsonl` + 字节级预过滤 + 小时级 SQLite WAL 预聚合缓存（512 KB 页缓存上限）
+          - 双口径统计（全口径含缓存 / 净消耗）与自动缓存命中率计算
+          - 今日（严格截止当前小时，零未来时段）/ 7天 / 30天 / 全部趋势曲线，支持总计面积图与三线分项对比
+          - 按模型维度统计消耗占比、支持开机自启、一键重建索引与 UTF-8 BOM CSV 报表导出
+          """)
+          with open("/tmp/release-notes.md", "w", encoding="utf-8") as f:
+              f.write(notes)
+          PY
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              dist/AgyTokenMonitor-1.0.0-macOS-arm64.zip \
+              dist/AgyTokenMonitor-1.0.0-windows-x64.zip \
+              --clobber
+            gh release edit "${TAG}" \
+              --title "AGY Token Monitor ${TAG} (macOS + Windows)" \
+              --notes-file /tmp/release-notes.md
+          else
+            gh release create "${TAG}" \
+              dist/AgyTokenMonitor-1.0.0-macOS-arm64.zip \
+              dist/AgyTokenMonitor-1.0.0-windows-x64.zip \
+              --title "AGY Token Monitor ${TAG} (macOS + Windows)" \
+              --notes-file /tmp/release-notes.md
+          fi
